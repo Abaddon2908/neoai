@@ -36,6 +36,8 @@ from .services.files import DocumentStore, kind_of
 from .services.images import ImageError, ImageService
 from .services.memory import CATEGORIES, MemoryStore
 from .services.voice import VoiceError, VoiceService
+from .services.storage import StorageError, StorageMover
+from .services.storage import info as storage_info
 from .services.web import WebError, WebSearch
 from .services.workspace import PendingActions, Workspace, WorkspaceError, detect_project
 
@@ -105,6 +107,7 @@ def create_app(ctx: Context, static_dir: Path | None = None) -> FastAPI:
     @app.exception_handler(WorkspaceError)
     @app.exception_handler(WebError)
     @app.exception_handler(DownloadError)
+    @app.exception_handler(StorageError)
     async def known_errors(request: Request, exc: Exception):
         return JSONResponse({"detail": str(exc)}, 400)
 
@@ -407,6 +410,33 @@ def create_app(ctx: Context, static_dir: Path | None = None) -> FastAPI:
     @app.get("/api/llm/logs")
     async def llm_logs():
         return PlainTextResponse(ctx.llm.logs())
+
+    # ================================================================ хранилище
+    mover = StorageMover(ctx)
+
+    @app.get("/api/storage")
+    async def storage():
+        return {"folders": await asyncio.to_thread(storage_info, s), "busy": mover.busy}
+
+    @app.post("/api/storage/move")
+    async def storage_move(body: dict = Body(...)):
+        """Перенос одной или нескольких папок. Проверки выполняются сразу, сам перенос — в фоне."""
+        kinds = body.get("kinds") or [body["kind"]]
+        targets = body.get("targets") or {body["kind"]: body["target"]}
+        if mover.busy:
+            raise HTTPException(400, "Перенос уже выполняется")
+
+        async def job():
+            for k in kinds:
+                try:
+                    await mover.move(k, targets[k])
+                except Exception as e:  # noqa: BLE001
+                    bus.notify(f"Перенос не выполнен: {e}", "error")
+                    bus.publish("storage_changed", error=str(e))
+                    return
+
+        asyncio.create_task(job())
+        return {"started": True}
 
     # ================================================================== движки
     @app.get("/api/runtimes")

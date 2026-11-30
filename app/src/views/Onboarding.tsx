@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Cpu, Sparkles, XCircle } from "lucide-react";
-import { api, fmtMB } from "../api";
+import { CheckCircle2, Cpu, FolderOpen, HardDrive, Sparkles, XCircle } from "lucide-react";
+import { api, fmtMB, pickFolder } from "../api";
 import { Progress } from "../components/ui";
 import { toast, useStore } from "../store";
 
@@ -13,6 +13,10 @@ export function Onboarding() {
   const [progress, setProgress] = useState<Record<string, any>>({});
   const [started, setStarted] = useState(false);
   const [selftest, setSelftest] = useState<any[] | null>(null);
+  const [storage, setStorage] = useState<any>(null);
+  const [base, setBase] = useState<string | null>(null);
+  const [baseDisk, setBaseDisk] = useState<any>(null);
+  useEffect(() => { api("/api/storage").then(setStorage).catch(() => {}); }, []);
 
   useEffect(() => {
     api("/api/onboarding/plan").then((p) => { setPlan(p); setSelected(new Set(p.bundle.map((b: any) => b.id))); }).catch((e) => toast(e.message, "error"));
@@ -30,6 +34,24 @@ export function Onboarding() {
   const needsImages = plan?.bundle.some((b: any) => selected.has(b.id) && b.kind === "image");
   const total = plan?.bundle.filter((b: any) => selected.has(b.id)).reduce((a: number, b: any) => a + b.approx_size_mb, 0) || 0;
   const isWindows = /Windows/i.test(plan?.hardware?.static?.os || "");
+
+  async function chooseBase() {
+    const p = await pickFolder("Папка для моделей, движков и изображений");
+    if (!p) return;
+    const used = (storage?.folders || []).filter((f: any) => f.size_mb > 50);
+    if (used.length) {
+      toast("В текущих папках уже есть файлы — перенесите их в «Настройки → Хранилище»", "warning");
+      return;
+    }
+    setBase(p);
+    // свободное место на выбранном диске
+    try {
+      await patchSettings({ models_dir: `${p}/models`, runtimes_dir: `${p}/runtimes`, images_dir: `${p}/images` });
+      const st = await api("/api/storage");
+      setStorage(st);
+      setBaseDisk(st.folders[0]);
+    } catch { /* ошибка уже показана */ }
+  }
 
   async function install() {
     setStarted(true);
@@ -93,6 +115,24 @@ export function Onboarding() {
                 <span className="badge">≈{fmtMB(b.approx_size_mb)}</span>
               </label>
             ))}
+          </div>
+          <div className="card" style={{ marginBottom: 14 }}>
+            <div className="row">
+              <HardDrive size={18} />
+              <div className="grow">
+                <b>Куда устанавливать</b>
+                <div className="hint mono">{base || storage?.folders?.[0]?.path?.replace(/[\\/]models$/, "") || "…"}</div>
+                {(baseDisk || storage?.folders?.[0]) && (() => {
+                  const d = baseDisk || storage.folders[0];
+                  const need = total + 8000;
+                  const ok = d.free_mb == null || d.free_mb > need;
+                  return <div className="hint" style={{ color: ok ? undefined : "var(--err)" }}>
+                    Свободно на диске {d.drive}: {fmtMB(d.free_mb)} · потребуется ≈{fmtMB(need)} (модели + движки){ok ? "" : " — недостаточно места"}
+                  </div>;
+                })()}
+              </div>
+              <button className="btn sm" onClick={chooseBase}><FolderOpen size={14} /> Выбрать диск или папку</button>
+            </div>
           </div>
           <p className="muted">Будут установлены движки: llama.cpp{needsImages ? (isWindows ? ", ComfyUI (≈2 ГБ)" : " (ComfyUI — вручную, вне Windows)") : ""}. Модели: ≈{fmtMB(total)}.</p>
           <div className="row"><button className="btn ghost" onClick={() => setStep(1)}>Назад</button>

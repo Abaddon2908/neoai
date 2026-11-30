@@ -11,7 +11,7 @@ Unicode true
   !define OUTFILE "NeoAI-Setup.exe"
 !endif
 !define APPNAME "NeoAI"
-!define VERSION "0.1.2"
+!define VERSION "0.1.3"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NeoAI"
 !define WV2KEY "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -23,7 +23,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 BrandingText "NeoAI ${VERSION}"
-VIProductVersion "0.1.2.0"
+VIProductVersion "0.1.3.0"
 VIAddVersionKey "ProductName" "NeoAI"
 VIAddVersionKey "FileDescription" "Установщик NeoAI"
 VIAddVersionKey "FileVersion" "${VERSION}"

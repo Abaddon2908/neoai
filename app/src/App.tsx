@@ -125,6 +125,14 @@ function onEvent(ev: any) {
     case "runtime_progress":
       window.dispatchEvent(new CustomEvent("neoai-runtime-progress", { detail: ev }));
       break;
+    case "storage_progress":
+      window.dispatchEvent(new CustomEvent("neoai-storage-progress", { detail: ev }));
+      break;
+    case "storage_changed":
+      window.dispatchEvent(new CustomEvent("neoai-storage-changed", { detail: ev }));
+      st.loadInstalled();
+      api("/api/settings").then((s) => useStore.setState({ settings: s })).catch(() => {});
+      break;
     case "settings_changed":
       api("/api/settings").then((s) => useStore.setState({ settings: s })).catch(() => {});
       break;

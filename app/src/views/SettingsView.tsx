@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, FolderOpen, KeyRound, Maximize, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
 import { api, fmtMB, isTauri, pickFolder } from "../api";
-import { SettingRow, Toggle } from "../components/ui";
+import { Modal, Progress, SettingRow, Toggle } from "../components/ui";
 import { toast, useStore } from "../store";
 import { listAudioDevices, speak } from "../voice";
 
@@ -226,17 +226,80 @@ function Engines() {
 function Storage() {
   const { s, set } = useS();
   const boot = useStore((st) => st.bootstrap);
-  const choose = async (key: string, title: string) => { const p = await pickFolder(title); if (p) { await set({ [key]: p }); toast("Папка изменена. Уже скачанные файлы остаются в прежней папке.", "success"); } };
+  const [st, setSt] = useState<any>(null);
+  const [pending, setPending] = useState<{ kind: string; label: string; target: string; size_mb: number } | null>(null);
+  const [progress, setProgress] = useState<any>(null);
+  const load = () => api("/api/storage").then(setSt).catch((e) => toast(e.message, "error"));
+  useEffect(() => {
+    load();
+    const onP = (e: any) => setProgress(e.detail);
+    const onC = () => { setProgress(null); load(); };
+    window.addEventListener("neoai-storage-progress", onP);
+    window.addEventListener("neoai-storage-changed", onC);
+    return () => { window.removeEventListener("neoai-storage-progress", onP); window.removeEventListener("neoai-storage-changed", onC); };
+  }, []);
+
+  async function choose(f: any) {
+    const p = await pickFolder(`Новая папка: ${f.label}`);
+    if (!p) return;
+    setPending({ kind: f.kind, label: f.label, target: p, size_mb: f.size_mb });
+  }
+  async function apply(move: boolean) {
+    if (!pending) return;
+    const key = { models: "models_dir", runtimes: "runtimes_dir", images: "images_dir" }[pending.kind]!;
+    try {
+      if (move && pending.size_mb > 0) {
+        await api("/api/storage/move", { body: { kind: pending.kind, target: pending.target } });
+        toast("Перенос начат — не закрывайте NeoAI до завершения");
+        setProgress({ kind: pending.kind, done: 0, total: pending.size_mb * 1048576 });
+      } else {
+        await set({ [key]: pending.target });
+        toast("Папка изменена", "success");
+        load();
+      }
+    } catch (e: any) { toast(e.message, "error"); }
+    setPending(null);
+  }
+
   return (
-    <div className="card">
-      <SettingRow title="Папка моделей" desc={s.models_dir || `${boot?.data_dir}/models (по умолчанию)`}><button className="btn sm" onClick={() => choose("models_dir", "Папка для моделей")}><FolderOpen size={14} /> Изменить</button></SettingRow>
-      <SettingRow title="Папка изображений" desc={s.images_dir || `${boot?.data_dir}/images (по умолчанию)`}><button className="btn sm" onClick={() => choose("images_dir", "Папка для изображений")}><FolderOpen size={14} /> Изменить</button></SettingRow>
-      <SettingRow title="Токен Hugging Face" desc="Нужен только для моделей с принятием лицензии. Хранится локально.">
-        <input className="input" type="password" style={{ width: 260 }} defaultValue={s.hf_token} onBlur={(e) => set({ hf_token: e.target.value })} placeholder="hf_…" /></SettingRow>
-      <SettingRow title="Адрес источника моделей" desc="По умолчанию https://huggingface.co. Можно указать доверенное зеркало, если основной сайт недоступен.">
-        <input className="input" style={{ width: 260 }} defaultValue={s.hf_endpoint} onBlur={(e) => set({ hf_endpoint: e.target.value || "https://huggingface.co" })} /></SettingRow>
-      <SettingRow title="Папка данных NeoAI" desc={boot?.data_dir}><span /></SettingRow>
-    </div>
+    <>
+      <div className="card" style={{ marginBottom: 14 }}>
+        <h3>Где хранятся данные</h3>
+        {!st ? <span className="spinner" /> : st.folders.map((f: any) => (
+          <SettingRow key={f.kind} title={`${f.label} · ${fmtMB(f.size_mb)}`}
+            desc={<><span className="mono">{f.path}</span><br />Свободно на диске {f.drive}: {fmtMB(f.free_mb)} из {fmtMB(f.total_mb)}</>}>
+            <button className="btn sm" disabled={!!st.busy || !!progress} onClick={() => choose(f)}><FolderOpen size={14} /> Изменить</button>
+          </SettingRow>
+        ))}
+        {progress && (
+          <div style={{ marginTop: 14 }}>
+            <div className="row hint" style={{ marginBottom: 6 }}><span className="spinner" /> Перенос: {fmtMB(progress.done / 1048576)} из {fmtMB(progress.total / 1048576)}{progress.item ? ` · ${progress.item}` : ""}</div>
+            <Progress value={progress.total ? progress.done / progress.total : null} />
+          </div>
+        )}
+        <p className="hint">Модели и движки занимают десятки гигабайт — их удобно держать на отдельном диске. При переносе NeoAI выгружает модели из памяти, перемещает файлы и обновляет все пути.</p>
+      </div>
+      <div className="card">
+        <SettingRow title="Токен Hugging Face" desc="Нужен только для моделей с принятием лицензии. Хранится локально.">
+          <input className="input" type="password" style={{ width: 260 }} defaultValue={s.hf_token} onBlur={(e) => set({ hf_token: e.target.value })} placeholder="hf_…" /></SettingRow>
+        <SettingRow title="Адрес источника моделей" desc="По умолчанию https://huggingface.co. Можно указать доверенное зеркало, если основной сайт недоступен.">
+          <input className="input" style={{ width: 260 }} defaultValue={s.hf_endpoint} onBlur={(e) => set({ hf_endpoint: e.target.value || "https://huggingface.co" })} /></SettingRow>
+        <SettingRow title="Папка настроек, чатов и памяти" desc={<span className="mono">{boot?.data_dir}</span>}><span /></SettingRow>
+      </div>
+      {pending && (
+        <Modal title={pending.label} onClose={() => setPending(null)}>
+          <p style={{ marginTop: 0 }}>Новая папка: <span className="mono">{pending.target}</span></p>
+          {pending.size_mb > 0 ? (
+            <p className="muted">Сейчас здесь {fmtMB(pending.size_mb)} файлов. Перенести их в новую папку? Это может занять несколько минут.</p>
+          ) : <p className="muted">Текущая папка пуста — новые файлы будут сохраняться сюда.</p>}
+          <div className="row" style={{ justifyContent: "flex-end" }}>
+            <button className="btn ghost" onClick={() => setPending(null)}>Отмена</button>
+            {pending.size_mb > 0 && <button className="btn" onClick={() => apply(false)} title="Старые файлы останутся на месте и перестанут использоваться">Только сменить папку</button>}
+            <button className="btn primary" onClick={() => apply(true)}>{pending.size_mb > 0 ? "Перенести" : "Сохранить"}</button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 

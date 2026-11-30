@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "NeoAI"
-APP_VERSION = "0.1.2"
+APP_VERSION = "0.1.3"
 
 
 def default_data_dir() -> Path:
@@ -47,6 +47,7 @@ DEFAULTS: dict[str, Any] = {
     "default_model": "auto",
     "models_dir": None,  # None = <data>/models
     "images_dir": None,  # None = <data>/images
+    "runtimes_dir": None,  # None = <data>/runtimes (llama.cpp, ComfyUI)
     "memory": {"enabled": True, "auto_suggest": True, "max_in_prompt": 12},
     "history": {"save": True, "retention_days": 0},
     "internet": {"enabled": False, "searx_url": "", "max_results": 6, "fetch_pages": 3},
@@ -161,7 +162,7 @@ class Settings:
 
     @property
     def runtimes_dir(self) -> Path:
-        p = self.data_dir / "runtimes"
+        p = Path(self.get("runtimes_dir") or self.data_dir / "runtimes")
         p.mkdir(parents=True, exist_ok=True)
         return p
 
