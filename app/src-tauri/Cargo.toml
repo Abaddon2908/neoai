@@ -1,6 +1,6 @@
 [package]
 name = "neoai"
-version = "0.1.0"
+version = "0.1.1"
 description = "NeoAI — локальный ИИ-помощник"
 edition = "2021"
 rust-version = "1.77"

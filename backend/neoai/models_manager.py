@@ -179,6 +179,46 @@ class ModelManager:
             h["Authorization"] = f"Bearer {tok}"
         return h
 
+    async def _list_tree(self, repo: str) -> list[dict]:
+        """Полный список файлов репозитория (API Hugging Face отдаёт его постранично)."""
+        out: list[dict] = []
+        url: str | None = f"{self.hf_endpoint}/api/models/{repo}/tree/main?recursive=true&expand=false"
+        async with httpx.AsyncClient(timeout=30, headers=self._headers(), follow_redirects=True) as c:
+            pages = 0
+            while url and pages < 200:
+                r = await c.get(url)
+                if r.status_code in (401, 403):
+                    raise DownloadError("Репозиторий требует авторизации: укажите токен Hugging Face в настройках")
+                if r.status_code == 404:
+                    raise DownloadError(f"Репозиторий {repo} не найден у источника")
+                r.raise_for_status()
+                out += [x for x in r.json() if x.get("type") == "file"]
+                nxt = r.links.get("next", {}).get("url")
+                url = nxt if nxt and nxt.startswith("http") else (self.hf_endpoint + nxt if nxt else None)
+                pages += 1
+        return out
+
+    async def _head_file(self, repo: str, path: str) -> dict:
+        """Размер и SHA-256 одного файла без получения списка всего репозитория."""
+        url = f"{self.hf_endpoint}/{repo}/resolve/main/{path}"
+        async with httpx.AsyncClient(timeout=30, headers=self._headers(), follow_redirects=False) as c:
+            r = await c.head(url)
+            if r.status_code in (401, 403):
+                raise DownloadError("Файл требует авторизации: укажите токен Hugging Face в настройках")
+            if r.status_code == 404:
+                raise DownloadError(f"В репозитории {repo} не найден файл {path}")
+            if r.status_code >= 400:
+                r.raise_for_status()
+        size = r.headers.get("x-linked-size") or r.headers.get("content-length")
+        etag = (r.headers.get("x-linked-etag") or r.headers.get("etag") or "").strip('"').removeprefix("W/").strip('"')
+        sha = etag if len(etag) == 64 and all(ch in "0123456789abcdef" for ch in etag.lower()) else None
+        entry: dict = {"type": "file", "path": path, "size": int(size) if size and size.isdigit() else None}
+        if sha:
+            entry["lfs"] = {"oid": sha, "size": entry["size"]}
+        else:
+            entry["oid"] = etag or None
+        return entry
+
     async def resolve_files(self, entry: dict) -> list[dict]:
         """Определяет реальные файлы, размеры и SHA-256 у источника."""
         src = entry["source"]
@@ -186,17 +226,20 @@ class ModelManager:
             return [{"url": f["url"], "rel": f["path"], "size": f.get("size"), "sha256": f.get("sha256")}
                     for f in src["files"]]
         repo = src["repo"]
-        cached = self._remote_cache.get(repo)
-        if cached and time.time() - cached[0] < 600:
-            tree = cached[1]
+        wild = lambda p: any(ch in p for ch in "*?[")  # noqa: E731
+        need_tree = any(wild(p) for p in src["include"]) or bool(src.get("mmproj"))
+        tree: list[dict] = []
+        if need_tree:
+            cached = self._remote_cache.get(repo)
+            if cached and time.time() - cached[0] < 600:
+                tree = cached[1]
+            else:
+                tree = await self._list_tree(repo)
+                self._remote_cache[repo] = (time.time(), tree)
         else:
-            async with httpx.AsyncClient(timeout=30, headers=self._headers(), follow_redirects=True) as c:
-                r = await c.get(f"{self.hf_endpoint}/api/models/{repo}/tree/main", params={"recursive": "true"})
-                if r.status_code == 401 or r.status_code == 403:
-                    raise DownloadError("Репозиторий требует авторизации: укажите токен Hugging Face в настройках")
-                r.raise_for_status()
-                tree = [x for x in r.json() if x.get("type") == "file"]
-            self._remote_cache[repo] = (time.time(), tree)
+            # точные пути: запрашиваем каждый файл напрямую (в больших репозиториях список файлов огромный)
+            for pat in src["include"]:
+                tree.append(await self._head_file(repo, pat))
         files = []
         patterns = list(src["include"])
         for pat in patterns:

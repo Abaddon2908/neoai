@@ -411,3 +411,101 @@ def test_release_lookup_skips_service_release(ctx, monkeypatch):
     finally:
         server.should_exit = True
         th.join(5)
+
+
+def _serve(app):
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    while not server.started:
+        time.sleep(0.05)
+    return f"http://127.0.0.1:{port}", server, th
+
+
+def test_hf_pagination_and_exact_paths(ctx, monkeypatch):
+    """Большие репозитории (piper-voices) отдают список файлов постранично; точные пути — через HEAD."""
+    from neoai import catalog
+
+    blob = b"voice-model" * 1000
+    sha = hashlib.sha256(blob).hexdigest()
+    app = FastAPI()
+
+    @app.get("/api/models/{o}/{r}/tree/main")
+    async def tree(o: str, r: str, request: Request, cursor: str | None = None):
+        if cursor is None:  # первая страница без нужного файла + ссылка на следующую
+            files = [{"type": "file", "path": f"x/{i}.bin", "size": 1} for i in range(5)]
+            return Response(json.dumps(files), media_type="application/json",
+                            headers={"Link": f'<{str(request.base_url).rstrip("/")}/api/models/{o}/{r}/tree/main?recursive=true&cursor=p2>; rel="next"'})
+        return [{"type": "file", "path": "deep/dir/model-Q4_K_M.gguf", "size": len(blob), "lfs": {"oid": sha, "size": len(blob)}}]
+
+    @app.head("/{o}/{r}/resolve/main/{path:path}")
+    async def head(o: str, r: str, path: str):
+        if path != "ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx":
+            return Response(status_code=404)
+        return Response(status_code=302, headers={"x-linked-size": str(len(blob)), "x-linked-etag": f'"{sha}"',
+                                                  "location": "https://cdn.example/file"})
+
+    base, server, th = _serve(app)
+    try:
+        ctx.settings.update({"hf_endpoint": base})
+        paged = {"id": "paged", "name": "P", "kind": "llm", "categories": ["universal"], "approx_size_mb": 1,
+                 "source": {"type": "hf", "repo": "o/r", "include": ["*Q4_K_M*.gguf"]}}
+        exact = {"id": "exact", "name": "E", "kind": "tts", "categories": ["voice"], "approx_size_mb": 1,
+                 "source": {"type": "hf", "repo": "rhasspy/piper-voices", "include": ["ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx"]}}
+        missing = {**exact, "id": "missing", "source": {"type": "hf", "repo": "o/r", "include": ["nope/file.onnx"]}}
+        monkeypatch.setattr(catalog, "CATALOG", [*catalog.CATALOG, paged, exact, missing])
+        files = asyncio.run(ctx.models.resolve_files(paged))
+        assert files[0]["rel"] == "model-Q4_K_M.gguf" and files[0]["sha256"] == sha
+        files = asyncio.run(ctx.models.resolve_files(exact))
+        assert files[0]["rel"] == "ru_RU-irina-medium.onnx" and files[0]["size"] == len(blob) and files[0]["sha256"] == sha
+        assert files[0]["url"].endswith("/resolve/main/ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx")
+        from neoai.models_manager import DownloadError
+
+        with pytest.raises(DownloadError, match="не найден файл"):
+            asyncio.run(ctx.models.resolve_files(missing))
+    finally:
+        server.should_exit = True
+        th.join(5)
+
+
+def test_github_rate_limit_falls_back_to_web_pages(ctx, monkeypatch):
+    """API GitHub вернул 403 rate limit — релизы читаются из releases.atom и страницы файлов релиза."""
+    from neoai import runtimes
+
+    app = FastAPI()
+
+    @app.get("/repos/{o}/{r}/releases")
+    async def api(o: str, r: str):
+        return Response('{"message":"API rate limit exceeded"}', status_code=403, media_type="application/json")
+
+    @app.get("/{o}/{r}/releases.atom")
+    async def feed(o: str, r: str):
+        return Response(f"""<feed><entry><link rel="alternate" href="https://github.com/{o}/{r}/releases/tag/v1.1.0"/></entry>
+            <entry><link rel="alternate" href="https://github.com/{o}/{r}/releases/tag/b9001"/></entry></feed>""",
+                        media_type="application/atom+xml")
+
+    @app.get("/{o}/{r}/releases/expanded_assets/{tag}")
+    async def assets(o: str, r: str, tag: str):
+        if tag == "v1.1.0":
+            names = ["nightly-tag.txt"]
+        else:
+            names = ["llama-b9001-bin-win-cuda-13.1-x64.zip", "cudart-llama-bin-win-cuda-13.1-x64.zip",
+                     "llama-b9001-bin-ubuntu-x64.zip"]
+        links = "".join(f'<a href="/{o}/{r}/releases/download/{tag}/{n}" rel="nofollow">{n}</a>' for n in names)
+        return Response(f"<ul>{links}</ul>", media_type="text/html")
+
+    base, server, th = _serve(app)
+    try:
+        monkeypatch.setattr(runtimes, "GH_API", base)
+        monkeypatch.setattr(runtimes, "GH_WEB", base)
+        rel = asyncio.run(ctx.runtimes._gh_release(runtimes.LLAMA_REPO, asset_pattern=runtimes.LLAMA_ASSET_RX))
+        assert rel["tag_name"] == "b9001"
+        names = [a["name"] for a in rel["assets"]]
+        assert "llama-b9001-bin-win-cuda-13.1-x64.zip" in names
+        assert rel["assets"][0]["browser_download_url"].startswith(base + "/ggml-org/llama.cpp/releases/download/b9001/")
+        sel = runtimes.select_llama_assets(names, "win", "12.0", "13.1")
+        assert sel["extra"] == ["cudart-llama-bin-win-cuda-13.1-x64.zip"]
+    finally:
+        server.should_exit = True
+        th.join(5)

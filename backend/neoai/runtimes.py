@@ -32,6 +32,7 @@ LLAMA_ASSET_RX = r"^llama-.*-bin-(win|ubuntu)-.*\.(zip|tar\.gz)$"
 COMFY_ASSET_RX = r"(?i)^comfyui_windows_portable.*\.7z$"
 COMFY_REPO = "comfyanonymous/ComfyUI"
 GH_API = "https://api.github.com"
+GH_WEB = "https://github.com"
 
 # минимальная версия драйвера (CUDA driver API) для каждой линейки CUDA
 CUDA_DRIVER_MIN = {(12, 4): (12, 4), (12, 6): (12, 6), (12, 8): (12, 8), (13, 0): (13, 0), (13, 1): (13, 1)}
@@ -91,6 +92,33 @@ def select_llama_assets(assets: list[str], platform: str, cc: str | None, cuda_d
     if cpu:
         return {"main": cpu, "extra": [], "variant": "cpu", "reason": "Подходящая GPU-сборка не найдена — CPU"}
     raise RuntimeError("В релизе llama.cpp не найдено подходящих сборок для этой системы")
+
+
+def parse_release_feed(xml: str) -> list[str]:
+    """Теги релизов из ленты releases.atom (по порядку, новые первыми)."""
+    from urllib.parse import unquote
+
+    tags = []
+    for m in re.finditer(r'href="[^"]*/releases/tag/([^"]+)"', xml):
+        t = unquote(m.group(1))
+        if t not in tags:
+            tags.append(t)
+    return tags
+
+
+def parse_expanded_assets(html: str, repo: str, tag: str) -> list[dict]:
+    """Список файлов релиза со страницы expanded_assets."""
+    from urllib.parse import unquote
+
+    out, seen = [], set()
+    for m in re.finditer(rf'href="(/{re.escape(repo)}/releases/download/[^"]+)"', html, re.I):
+        path = m.group(1)
+        name = unquote(path.rsplit("/", 1)[-1])
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append({"name": name, "browser_download_url": GH_WEB + path, "size": None, "digest": None})
+    return out
 
 
 def select_comfy_asset(assets: list[str], cuda_driver: str | None) -> str | None:
@@ -181,7 +209,25 @@ class RuntimeManager:
         Релиз, отмеченный как «последний», может быть служебным (у llama.cpp — без архивов),
         поэтому без явного тега просматриваются последние релизы и берётся первый,
         где есть архив, подходящий под asset_pattern.
+        Сначала используется API GitHub; если он недоступен (лимит 60 запросов в час на IP —
+        у провайдеров и VPN его часто исчерпывают другие пользователи), читаются обычные
+        страницы github.com, на которые этот лимит не распространяется.
         """
+        rx = re.compile(asset_pattern) if asset_pattern else None
+
+        def fits(rel: dict) -> bool:
+            names = [a["name"] for a in rel.get("assets", [])]
+            return bool(names) and (rx is None or any(rx.search(n) for n in names))
+
+        try:
+            return await self._gh_release_api(repo, tag, fits)
+        except (httpx.HTTPError, RuntimeError) as api_err:
+            try:
+                return await self._gh_release_html(repo, tag, fits)
+            except Exception as html_err:  # noqa: BLE001
+                raise RuntimeError(f"Не удалось получить релизы {repo} с GitHub: {api_err}; {html_err}") from html_err
+
+    async def _gh_release_api(self, repo: str, tag: str | None, fits) -> dict:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "NeoAI"}
         async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as c:
             if tag:
@@ -191,12 +237,28 @@ class RuntimeManager:
             r = await c.get(f"{GH_API}/repos/{repo}/releases", params={"per_page": 30})
             r.raise_for_status()
             releases = [x for x in r.json() if not x.get("draft")]
-        rx = re.compile(asset_pattern) if asset_pattern else None
         for rel in releases:
-            names = [a["name"] for a in rel.get("assets", [])]
-            if rx is None and names or rx is not None and any(rx.search(n) for n in names):
+            if fits(rel):
                 return rel
         raise RuntimeError(f"В последних релизах {repo} не найдено подходящих сборок")
+
+    async def _gh_release_html(self, repo: str, tag: str | None, fits) -> dict:
+        headers = {"User-Agent": "Mozilla/5.0 NeoAI"}
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as c:
+            if tag:
+                tags = [tag]
+            else:
+                feed = await c.get(f"{GH_WEB}/{repo}/releases.atom")
+                feed.raise_for_status()
+                tags = parse_release_feed(feed.text)
+            for t in tags[:15]:
+                page = await c.get(f"{GH_WEB}/{repo}/releases/expanded_assets/{t}")
+                if page.status_code != 200:
+                    continue
+                rel = {"tag_name": t, "assets": parse_expanded_assets(page.text, repo, t)}
+                if fits(rel):
+                    return rel
+        raise RuntimeError(f"На странице релизов {repo} не найдено подходящих сборок")
 
     async def check_llama_update(self, gpu: dict | None, cuda_driver: str | None) -> dict:
         rel = await self._gh_release(LLAMA_REPO, asset_pattern=LLAMA_ASSET_RX)
