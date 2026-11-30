@@ -12,7 +12,8 @@ TESTMODELS = Path(os.environ.get("NEOAI_TESTMODELS", "/home/user/testmodels"))
 
 @pytest.fixture()
 def data_dir():
-    with tempfile.TemporaryDirectory() as d:
+    # ignore_cleanup_errors: в Windows открытый файл SQLite нельзя удалить до закрытия соединения
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         yield Path(d)
 
 
