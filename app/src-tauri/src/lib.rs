@@ -88,6 +88,16 @@ fn core_command(resource_dir: Option<&Path>) -> Option<Command> {
         if exe.exists() {
             return Some(Command::new(exe));
         }
+        // встроенный Python для Windows: core/python/python.exe + исходники ядра в core/app
+        let py = res.join("core").join("python").join(if cfg!(windows) { "python.exe" } else { "bin/python3" });
+        if py.exists() {
+            let mut c = Command::new(py);
+            c.args(["-s", "-m", "neoai"])
+                .env("PYTHONPATH", res.join("core").join("app"))
+                .env("PYTHONIOENCODING", "utf-8")
+                .env("PYTHONDONTWRITEBYTECODE", "1");
+            return Some(c);
+        }
     }
     // режим разработки: python -m neoai из папки backend
     let backend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../backend");
