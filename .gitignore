@@ -1,0 +1,14 @@
+node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+dist-core/neoai-core/*
+dist-core/tools/*
+!dist-core/**/.keep
+backend/build/
+release/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/testmodels/

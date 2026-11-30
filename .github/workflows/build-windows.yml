@@ -1,0 +1,105 @@
+name: Сборка NeoAI для Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Зависимости ядра
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+
+      - name: Модульные тесты ядра
+        working-directory: backend
+        run: python -m pytest -q tests --ignore=tests/test_integration_llama.py
+
+      - name: Интеграционные тесты с настоящим llama.cpp (CPU)
+        working-directory: backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/ggml-org/llama.cpp/releases/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^llama-.*-bin-win-cpu-x64\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "Не найдена CPU-сборка llama.cpp в релизе $($rel.tag_name)" }
+          Invoke-WebRequest $asset.browser_download_url -OutFile llama.zip
+          Expand-Archive llama.zip -DestinationPath llama-bin
+          $server = Get-ChildItem llama-bin -Recurse -Filter llama-server.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force testmodels | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/ggml-org/llama.cpp/$($rel.tag_name)/models/ggml-vocab-llama-bpe.gguf" -OutFile testmodels/vocab.gguf
+          python tests/make_tiny_gguf.py testmodels/vocab.gguf testmodels/tiny-chat.gguf
+          python tests/make_tiny_gguf.py testmodels/vocab.gguf testmodels/tiny-embed.gguf embed
+          $env:NEOAI_LLAMA_SERVER = $server.FullName
+          $env:NEOAI_TESTMODELS = (Resolve-Path testmodels).Path
+          python -m pytest -q tests/test_integration_llama.py
+
+      - name: Сборка NeoAI Core (PyInstaller)
+        working-directory: backend
+        run: pyinstaller neoai-core.spec --noconfirm --distpath ../dist-core
+
+      - name: Проверка запуска собранного ядра
+        run: |
+          $p = Start-Process -FilePath dist-core/neoai-core/neoai-core.exe -ArgumentList "--port 17999 --token ci --data-dir $env:RUNNER_TEMP\neoai-ci" -PassThru
+          Start-Sleep -Seconds 15
+          $r = Invoke-RestMethod http://127.0.0.1:17999/api/health
+          Stop-Process -Id $p.Id -Force
+          if (-not $r.ok) { throw "Ядро не отвечает" }
+
+      - name: 7-Zip (распаковка портативной сборки ComfyUI)
+        run: |
+          New-Item -ItemType Directory -Force dist-core/tools | Out-Null
+          Invoke-WebRequest https://www.7-zip.org/a/7zr.exe -OutFile dist-core/tools/7zr.exe
+
+      - name: Интерфейс и установщик (Tauri + NSIS)
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri build
+
+      - name: NeoAI-Setup.exe
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $exe = Get-ChildItem app/src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          Copy-Item $exe.FullName release/NeoAI-Setup.exe
+          (Get-FileHash release/NeoAI-Setup.exe -Algorithm SHA256).Hash | Out-File release/NeoAI-Setup.exe.sha256 -Encoding ascii
+          Get-ChildItem release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoAI-Setup
+          path: release/*
+
+      - name: Публикация релиза
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
