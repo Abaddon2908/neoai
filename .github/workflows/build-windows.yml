@@ -2,7 +2,9 @@ name: Сборка NeoAI для Windows
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore: ["docs/**", "README.md"]
   workflow_dispatch:
 
 permissions:
@@ -99,7 +101,13 @@ jobs:
           path: release/*
 
       - name: Публикация релиза
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v0.1.0-build{0}', github.run_number) }}
+          name: NeoAI ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('0.1.0 (сборка {0})', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            Установщик NeoAI для Windows 10/11 (x64).
+            Скачайте **NeoAI-Setup.exe** ниже и запустите. После установки откроется мастер первого запуска.
           files: release/*
