@@ -16,6 +16,16 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 Результат: `release\NeoAI-Setup.exe`. Флаг `-SkipTests` пропускает тесты.
 
+## Кросс-сборка на Linux (без Windows)
+
+```bash
+sudo apt install mingw-w64 nsis
+rustup target add x86_64-pc-windows-gnu
+scripts/build-local-exe.sh
+```
+
+Оболочка компилируется под Windows через MinGW. Ядро собирается из официального Python 3.12 для Windows (NuGet), Windows-колёс зависимостей (PyPI) и Microsoft Visual C++ runtime, поэтому пользователю не нужен VC++ Redistributable. Установщик создаёт NSIS (`scripts/installer.nsi`), результат — `release/NeoAI-Setup.exe`. Такая сборка не проходит проверку запуском на Windows, поэтому основной путь — GitHub Actions.
+
 ## Режим разработки
 
 Linux/macOS: `scripts/dev.sh` → откройте `http://localhost:1420/?token=dev`.
