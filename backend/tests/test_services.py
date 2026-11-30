@@ -379,3 +379,35 @@ def test_history_policy(ctx):
     ctx.settings.update({"history": {"save": False}})
     _apply_history_policy(ctx)
     assert ctx.db.list_chats() == []
+
+
+def test_release_lookup_skips_service_release(ctx, monkeypatch):
+    """«Последний» релиз llama.cpp бывает служебным (только nightly-tag.txt) — берём первый со сборками."""
+    from neoai import runtimes
+
+    app = FastAPI()
+
+    @app.get("/repos/{o}/{r}/releases")
+    async def releases(o: str, r: str):
+        return [{"tag_name": "v1.1.0", "assets": [{"name": "nightly-tag.txt"}]},
+                {"tag_name": "b9001", "assets": [{"name": "llama-b9001-bin-win-cpu-x64.zip"},
+                                                 {"name": "llama-b9001-bin-win-cuda-13.1-x64.zip"},
+                                                 {"name": "llama-b9001-bin-ubuntu-x64.zip"}]}]
+
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    while not server.started:
+        time.sleep(0.05)
+    try:
+        monkeypatch.setattr(runtimes, "GH_API", f"http://127.0.0.1:{port}")
+        rel = asyncio.run(ctx.runtimes._gh_release(runtimes.LLAMA_REPO, asset_pattern=runtimes.LLAMA_ASSET_RX))
+        assert rel["tag_name"] == "b9001"
+        res = asyncio.run(ctx.runtimes.check_llama_update({"compute_capability": "12.0"}, "13.1"))
+        assert res["latest"] == "b9001"
+        win = runtimes.select_llama_assets([a["name"] for a in rel["assets"]], "win", "12.0", "13.1")
+        assert win["variant"] == "cuda-13.1"
+    finally:
+        server.should_exit = True
+        th.join(5)

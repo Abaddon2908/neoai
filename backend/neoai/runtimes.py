@@ -28,6 +28,8 @@ from .events import bus
 from .hardware import no_window
 
 LLAMA_REPO = "ggml-org/llama.cpp"
+LLAMA_ASSET_RX = r"^llama-.*-bin-(win|ubuntu)-.*\.(zip|tar\.gz)$"
+COMFY_ASSET_RX = r"(?i)^comfyui_windows_portable.*\.7z$"
 COMFY_REPO = "comfyanonymous/ComfyUI"
 GH_API = "https://api.github.com"
 
@@ -173,16 +175,31 @@ class RuntimeManager:
             "busy": self.busy,
         }
 
-    async def _gh_release(self, repo: str, tag: str | None = None) -> dict:
-        url = f"{GH_API}/repos/{repo}/releases/" + (f"tags/{tag}" if tag else "latest")
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True,
-                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "NeoAI"}) as c:
-            r = await c.get(url)
+    async def _gh_release(self, repo: str, tag: str | None = None, asset_pattern: str | None = None) -> dict:
+        """Релиз с нужными сборками.
+
+        Релиз, отмеченный как «последний», может быть служебным (у llama.cpp — без архивов),
+        поэтому без явного тега просматриваются последние релизы и берётся первый,
+        где есть архив, подходящий под asset_pattern.
+        """
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "NeoAI"}
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as c:
+            if tag:
+                r = await c.get(f"{GH_API}/repos/{repo}/releases/tags/{tag}")
+                r.raise_for_status()
+                return r.json()
+            r = await c.get(f"{GH_API}/repos/{repo}/releases", params={"per_page": 30})
             r.raise_for_status()
-            return r.json()
+            releases = [x for x in r.json() if not x.get("draft")]
+        rx = re.compile(asset_pattern) if asset_pattern else None
+        for rel in releases:
+            names = [a["name"] for a in rel.get("assets", [])]
+            if rx is None and names or rx is not None and any(rx.search(n) for n in names):
+                return rel
+        raise RuntimeError(f"В последних релизах {repo} не найдено подходящих сборок")
 
     async def check_llama_update(self, gpu: dict | None, cuda_driver: str | None) -> dict:
-        rel = await self._gh_release(LLAMA_REPO)
+        rel = await self._gh_release(LLAMA_REPO, asset_pattern=LLAMA_ASSET_RX)
         names = [a["name"] for a in rel.get("assets", [])]
         plat = "win" if sys.platform == "win32" else "linux"
         sel = select_llama_assets(names, plat, (gpu or {}).get("compute_capability"), cuda_driver,
@@ -195,7 +212,7 @@ class RuntimeManager:
             raise RuntimeError("Установка llama.cpp уже выполняется")
         self.busy["llama"] = "Получение списка сборок"
         try:
-            rel = await self._gh_release(LLAMA_REPO, tag)
+            rel = await self._gh_release(LLAMA_REPO, tag, LLAMA_ASSET_RX)
             assets = {a["name"]: a for a in rel.get("assets", [])}
             plat = "win" if sys.platform == "win32" else "linux"
             sel = select_llama_assets(list(assets), plat, (gpu or {}).get("compute_capability"), cuda_driver,
@@ -270,7 +287,7 @@ class RuntimeManager:
             raise RuntimeError("Установка ComfyUI уже выполняется")
         self.busy["comfy"] = "Получение списка сборок"
         try:
-            rel = await self._gh_release(COMFY_REPO, tag)
+            rel = await self._gh_release(COMFY_REPO, tag, COMFY_ASSET_RX)
             assets = {a["name"]: a for a in rel.get("assets", [])}
             name = select_comfy_asset(list(assets), cuda_driver)
             if not name:
