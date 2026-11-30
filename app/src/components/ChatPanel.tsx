@@ -25,12 +25,20 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
   const t = useT();
   const { installed, settings, loadChats, patchSettings } = useStore();
   const [messages, setMessages] = useState<any[]>([]);
-  const [live, setLive] = useState<Live | null>(null);
-  const [busy, setBusy] = useState(false);
+  const live: Live | null = useStore((s) => (chatId ? s.lives[chatId] : undefined)) || null;
+  const busy = !!live;
+  const tick = useStore((s) => (chatId ? s.ticks[chatId] || 0 : 0));
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<any[]>([]);
   const [uploading, setUploading] = useState(0);
-  const [model, setModel] = useState<string>("auto");
+  const chatModels = useStore((s) => s.chatModels);
+  const setChatModel = useStore((s) => s.setChatModel);
+  // модель запоминается для каждого чата; для нового чата — последняя выбранная, иначе модель по умолчанию
+  const model = chatModels[chatId || "__new"] ?? chatModels["__new"] ?? settings?.default_model ?? "auto";
+  const setModel = (m: string) => {
+    setChatModel(chatId, m);
+    if (!chatId) setChatModel(null, m);
+  };
   const [web, setWeb] = useState(false);
   const [deep, setDeep] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -38,7 +46,6 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
   const [recording, setRecording] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
   const recRef = useRef<Recorder | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -64,16 +71,14 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
   };
   const load = useCallback(() => loadFor(chatId), [chatId]);
   useEffect(() => {
-    // чат только что создан этой же отправкой — поток уже идёт, сбрасывать состояние нельзя
-    if (chatId && chatId === createdRef.current) return;
+    // сообщения перечитываются при смене чата и после завершения генерации (tick);
+    // идущая генерация хранится в общем состоянии и не сбрасывается
     load().catch((e) => toast(e.message, "error"));
-    setLive(null);
     // документ, прикреплённый из раздела «Работа с файлами»
     const key = chatId ? `pending_attach_${chatId}` : "";
     const pending = key && sessionStorage.getItem(key);
     if (pending) { setAttachments([JSON.parse(pending)]); sessionStorage.removeItem(key); }
-  }, [load]);
-  useEffect(() => { if (settings?.default_model) setModel(settings.default_model); }, [settings?.default_model]);
+  }, [load, tick]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -106,6 +111,7 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
     if (chatId) return chatId;
     const c = await api("/api/chats", { body: { mode } });
     createdRef.current = c.id;
+    setChatModel(c.id, model);  // новый чат продолжает работать с выбранной моделью
     onCreated?.(c.id);
     return c.id;
   }
@@ -116,23 +122,23 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
     const id = await ensureChat();
     const atts = attachments;
     if (!opts.regenerate && !opts.editId) { setText(""); setAttachments([]); }
-    setBusy(true);
+    const S = useStore.getState;
     stick.current = true;
     const l = emptyLive();
-    setLive({ ...l });
+    S().setLive(id, { ...l });
     const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    S().setAbort(id, ctrl);
     let finalText = "";
     // обновление интерфейса не чаще ~12 раз в секунду: длинные ответы не тормозят рендер Markdown
     let scheduled = 0;
-    const flush = () => { scheduled = 0; setLive({ ...l }); };
+    const flush = () => { scheduled = 0; S().setLive(id, { ...l }); };
     const schedule = () => { if (!scheduled) scheduled = window.setTimeout(flush, 80); };
     try {
       await stream(`/api/chats/${id}/send`, {
         text: msgText, model, web, deep, attachments: atts, regenerate: !!opts.regenerate, edit_message_id: opts.editId,
       }, (ev) => {
         switch (ev.type) {
-          case "user_saved": setMessages((m) => [...m, ev.message]); break;
+          case "user_saved": setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message])); break;
           case "title": loadChats(); break;
           case "task": l.task = ev.label; break;
           case "model": l.model = ev.name; l.selection = ev.selection; break;
@@ -159,10 +165,9 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
       if (e.name !== "AbortError") toast(e.message, "error");
     } finally {
       clearTimeout(scheduled);
-      setBusy(false);
-      abortRef.current = null;
-      setLive(null);
-      await loadFor(id);
+      S().setAbort(id, null);
+      S().setLive(id, null);
+      S().bumpTick(id);  // открытое окно этого чата (если оно сейчас показано) перечитает сообщения
       loadChats();
       if (finalText && (settings?.voice?.auto_speak || voiceModeRef.current)) {
         try {
@@ -175,7 +180,7 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
 
   async function stop() {
     if (chatId) await api(`/api/chats/${chatId}/stop`, { method: "POST" }).catch(() => {});
-    abortRef.current?.abort();
+    if (chatId) useStore.getState().aborts[chatId]?.abort();
   }
 
   async function addFiles(files: FileList | File[]) {
@@ -241,7 +246,8 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
   }
 
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-  const currentModelName = model === "auto" ? "Авто" : llms.find((m) => m.id === model)?.name || model;
+  // выбранная модель могла быть удалена — тогда сервер работает в режиме «Авто», так и показываем
+  const currentModelName = model === "auto" ? "Авто" : llms.find((m) => m.id === model)?.name || (llms.length ? "Авто" : model);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}

@@ -50,9 +50,16 @@ export function App() {
       }
     };
     document.addEventListener("click", onLink);
+    // Windows: Alt+Shift (смена раскладки) и одиночный Alt окно воспринимает как вызов меню, которого нет,
+    // и проигрывает системный звук. Гасим только эти нажатия — сама смена раскладки обрабатывается системой.
+    const onAlt = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && (e.key === "Alt" || e.key === "Shift")) e.preventDefault();
+    };
+    window.addEventListener("keydown", onAlt, true);
+    window.addEventListener("keyup", onAlt, true);
     const onKey = (e: KeyboardEvent) => { if (e.key === "F11") { e.preventDefault(); toggleFullscreen(); } };
     window.addEventListener("keydown", onKey);
-    return () => { unsub(); window.removeEventListener("keydown", onKey); document.removeEventListener("click", onLink); };
+    return () => { unsub(); window.removeEventListener("keydown", onKey); document.removeEventListener("click", onLink); window.removeEventListener("keydown", onAlt, true); window.removeEventListener("keyup", onAlt, true); };
   }, []);
 
   // применение темы, акцента и размера текста

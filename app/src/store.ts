@@ -18,6 +18,15 @@ interface State {
   downloads: Record<string, any>;
   llmStatus: any;
   pendingActions: any[];
+  chatModels: Record<string, string>;
+  /** Идущие генерации по чатам: живут вне окна чата, поэтому переживают переходы между разделами. */
+  lives: Record<string, any>;
+  aborts: Record<string, AbortController>;
+  ticks: Record<string, number>;
+  setLive: (chatId: string, live: any | null) => void;
+  setAbort: (chatId: string, c: AbortController | null) => void;
+  bumpTick: (chatId: string) => void;
+  setChatModel: (chatId: string | null, model: string) => void;
   setView: (v: View) => void;
   toggleSidebar: () => void;
   setChat: (id: string | null) => void;
@@ -29,6 +38,10 @@ interface State {
 }
 
 let toastId = 1;
+
+function loadChatModels(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem("neoai_chat_models") || "{}"); } catch { return {}; }
+}
 
 export const useStore = create<State>((set, get) => ({
   ready: false,
@@ -43,6 +56,26 @@ export const useStore = create<State>((set, get) => ({
   downloads: {},
   llmStatus: null,
   pendingActions: [],
+  chatModels: loadChatModels(),
+  lives: {},
+  aborts: {},
+  ticks: {},
+  setLive: (chatId, live) => {
+    const lives = { ...get().lives };
+    if (live) lives[chatId] = live; else delete lives[chatId];
+    set({ lives });
+  },
+  setAbort: (chatId, c) => {
+    const aborts = { ...get().aborts };
+    if (c) aborts[chatId] = c; else delete aborts[chatId];
+    set({ aborts });
+  },
+  bumpTick: (chatId) => set({ ticks: { ...get().ticks, [chatId]: (get().ticks[chatId] || 0) + 1 } }),
+  setChatModel: (chatId, model) => {
+    const chatModels = { ...get().chatModels, [chatId || "__new"]: model };
+    set({ chatModels });
+    try { localStorage.setItem("neoai_chat_models", JSON.stringify(chatModels)); } catch { /* приватный режим */ }
+  },
   setView: (view) => set({ view }),
   toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
   setChat: (chatId) => set({ chatId, view: "chat" }),
