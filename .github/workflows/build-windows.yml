@@ -51,6 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $rel = gh api repos/ggml-org/llama.cpp/releases/latest | ConvertFrom-Json
+          Write-Host "Релиз llama.cpp: $($rel.tag_name)"
+          $rel.assets | ForEach-Object { Write-Host "ASSET: $($_.name)" }
           $asset = $rel.assets | Where-Object { $_.name -match '^llama-.*-bin-win-cpu-x64\.zip$' } | Select-Object -First 1
           if (-not $asset) { throw "Не найдена CPU-сборка llama.cpp в релизе $($rel.tag_name)" }
           Invoke-WebRequest $asset.browser_download_url -OutFile llama.zip
