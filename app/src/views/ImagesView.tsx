@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Download, Eraser, ImagePlus, Trash2, Wand2, Copy as CopyIcon, Square } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Download, Eraser, ImagePlus, Trash2, Wand2, Copy as CopyIcon, Square } from "lucide-react";
 import { api, fileToB64, fileUrl, stream } from "../api";
 import { Lightbox, Progress } from "../components/ui";
 import { toast, useStore } from "../store";
@@ -138,13 +138,12 @@ export function ImagesView() {
           <h1 className="view-title">Генерация изображений</h1>
           <p className="view-sub" style={{ marginBottom: 16 }}>Локально через ComfyUI{fam ? ` · ${fam.toUpperCase()}` : ""}</p>
           {opts && !opts.comfy_installed && (
-            <div className="card" style={{ marginBottom: 14, borderColor: "rgba(var(--accent-rgb),.4)" }}>
-              Движок генерации (ComfyUI) не установлен. <a href="#" onClick={(e) => { e.preventDefault(); useStore.setState({ view: "settings" }); }}>Установить в «Настройки → Движки»</a>. Удаление фона работает без него.
-            </div>
+            <div className="notice"><AlertTriangle size={15} /><span>Движок ComfyUI не установлен — <a href="#" onClick={(e) => { e.preventDefault(); useStore.setState({ view: "settings" }); }}>установить</a>. Удаление фона работает и без него.</span></div>
           )}
           {opts && opts.checkpoints.length === 0 && (
-            <div className="card" style={{ marginBottom: 14 }}>Нет моделей генерации. <a href="#" onClick={(e) => { e.preventDefault(); setView("library"); }}>Открыть библиотеку</a></div>
+            <div className="notice"><AlertTriangle size={15} /><span>Нет моделей генерации — <a href="#" onClick={(e) => { e.preventDefault(); setView("library"); }}>открыть библиотеку</a>.</span></div>
           )}
+          <div style={{ height: 6 }} />
           <div className="chips" style={{ marginBottom: 16 }}>
             {MODES.map((m) => <button key={m.id} className={`chip ${mode === m.id ? "active" : ""}`} onClick={() => setMode(m.id)}>{m.label}</button>)}
           </div>
@@ -185,7 +184,8 @@ export function ImagesView() {
               )}
               <div className="field">
                 <label>Нейросеть</label>
-                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                <select className="select" value={model} onChange={(e) => setModel(e.target.value)} disabled={!opts?.checkpoints.length}>
+                  {!opts?.checkpoints.length && <option value="">Нет установленных моделей</option>}
                   {opts?.checkpoints.map((c: any) => <option key={c.id} value={c.id}>{c.name} · {c.family.toUpperCase()}</option>)}
                 </select>
               </div>

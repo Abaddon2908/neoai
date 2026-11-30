@@ -78,7 +78,7 @@ export function App() {
       <Sidebar />
       <main className="main">
         {view === "chat" && (
-          <>
+          <div className="chat-view">
             <div className="topbar">
               {sidebarCollapsed && <button className="icon-btn" onClick={toggleSidebar} title="Показать панель"><PanelLeftOpen size={18} /></button>}
               <div className="title">{chat?.title || "Новый чат"}</div>
@@ -91,7 +91,7 @@ export function App() {
               <button className="icon-btn" title="Полный экран (F11)" onClick={toggleFullscreen}><Maximize size={17} /></button>
             </div>
             <ChatPanel chatId={chatId} onCreated={(id) => useStore.setState({ chatId: id })} />
-          </>
+          </div>
         )}
         {view === "images" && <ImagesView />}
         {view === "code" && <CodeView />}

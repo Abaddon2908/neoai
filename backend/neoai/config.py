@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "NeoAI"
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.1.2"
 
 
 def default_data_dir() -> Path:

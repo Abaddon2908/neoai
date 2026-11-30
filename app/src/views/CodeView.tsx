@@ -108,14 +108,16 @@ export function CodeView() {
           ))}
         </div>
         <div className="code-file">
-          <div className="row" style={{ padding: "8px 12px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
-            <span className="muted grow mono" style={{ fontSize: ".82em" }}>{file?.path || "Выберите файл"}</span>
-            {project && Object.entries(project.commands || {}).map(([k, cmd]: any) => (
-              <button key={k} className="btn sm" disabled={running} onClick={() => runCmd(cmd)} title={cmd}><Play size={12} /> {LABELS[k] || k}</button>
-            ))}
-            <button className="btn sm" disabled={running} onClick={() => { const c = window.prompt("Команда терминала:"); if (c) runCmd(c); }}><Terminal size={12} /> Терминал</button>
+          <div className="code-toolbar">
+            <div className={`path ${file ? "mono" : "none"}`} title={file?.path}>{file?.path || "Файл не выбран"}</div>
+            <div className="cmds">
+              {project && Object.entries(project.commands || {}).map(([k, cmd]: any) => (
+                <button key={k} className="btn xs" disabled={running} onClick={() => runCmd(cmd)} title={cmd}><Play size={11} /> {LABELS[k] || k}</button>
+              ))}
+              <button className="btn xs" disabled={running} onClick={() => { const c = window.prompt("Команда терминала:"); if (c) runCmd(c); }}><Terminal size={11} /> Терминал</button>
+            </div>
           </div>
-          {file ? <pre className="mono"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} /></pre> : <div className="empty">Файл не выбран</div>}
+          {file ? <pre className="mono"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} /></pre> : <div className="empty">Выберите файл в дереве слева</div>}
           {term && (
             <div style={{ borderTop: "1px solid var(--line)", padding: 10 }}>
               <div className="row"><b className="grow" style={{ fontSize: ".85em" }}>Терминал {running && <span className="spinner" />}</b><button className="btn ghost sm" onClick={() => setTerm("")}>Очистить</button></div>

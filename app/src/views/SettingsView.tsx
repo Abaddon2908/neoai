@@ -199,7 +199,7 @@ function Engines() {
           <select className="select" value={s.runtime?.llama_variant || "auto"} onChange={(e) => set({ runtime: { llama_variant: e.target.value } })}>
             <option value="auto">Авто</option><option value="vulkan">Vulkan</option><option value="cpu">CPU</option></select>
         </SettingRow>
-        <button className="btn sm ghost" onClick={async () => { try { setCheck(await api("/api/runtimes/llama/check")); } catch (e: any) { toast(e.message, "error"); } }}><RefreshCw size={13} /> Проверить новую версию</button>
+        <button className="btn sm" onClick={async () => { try { setCheck(await api("/api/runtimes/llama/check")); } catch (e: any) { toast(e.message, "error"); } }}><RefreshCw size={13} /> Проверить новую версию</button>
         {check && <div className="hint" style={{ marginTop: 8 }}>Последняя: {check.latest} ({check.variant}). {check.update_available ? "Доступно обновление." : "Установлена актуальная."} {check.reason}</div>}
       </div>
       <div className="card" style={{ marginBottom: 14 }}>
@@ -214,7 +214,7 @@ function Engines() {
       </div>
       <div className="card">
         <h3>Проверка работоспособности</h3>
-        <button className="btn" disabled={testing} onClick={async () => { setTesting(true); try { setSelftest(await api("/api/selftest", { method: "POST" })); } catch (e: any) { toast(e.message, "error"); } setTesting(false); }}>
+        <button className="btn sm" disabled={testing} onClick={async () => { setTesting(true); try { setSelftest(await api("/api/selftest", { method: "POST" })); } catch (e: any) { toast(e.message, "error"); } setTesting(false); }}>
           {testing ? <span className="spinner" /> : null} Запустить самопроверку</button>
         {selftest && <table className="t" style={{ marginTop: 12 }}><tbody>{selftest.map((r) => <tr key={r.name}><td>{r.ok ? "✅" : "⚠️"} {r.name}</td><td className="muted">{r.detail}</td></tr>)}</tbody></table>}
         <p className="hint">Если у вас установлен Ollama, его модели автоматически появляются в списке (с пометкой «Ollama»).</p>

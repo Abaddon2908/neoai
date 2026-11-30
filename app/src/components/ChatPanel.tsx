@@ -45,6 +45,15 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
   const fileRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [menu]);
   const voiceModeRef = useRef(false);
   voiceModeRef.current = voiceMode;
 
@@ -291,12 +300,12 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
             <input ref={imgRef} type="file" accept="image/*" multiple hidden onChange={(e) => { e.target.files && addFiles(e.target.files); e.target.value = ""; }} />
             <button className="icon-btn" title="Прикрепить файл (PDF, DOCX, XLSX, код, ZIP…)" onClick={() => fileRef.current?.click()}><Paperclip size={18} /></button>
             <button className="icon-btn" title="Прикрепить изображение" onClick={() => imgRef.current?.click()}><ImageIcon size={18} /></button>
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} ref={menuRef}>
               <button className="pill" onClick={() => setMenu(!menu)} title="Выбор модели">
-                <Sparkles size={14} /> {currentModelName} <ChevronDown size={14} />
+                <Sparkles size={14} /> <span className="lbl">{currentModelName}</span> <ChevronDown size={14} />
               </button>
               {menu && (
-                <div className="model-menu" onMouseLeave={() => setMenu(false)}>
+                <div className="model-menu">
                   <div className={`model-opt ${model === "auto" ? "active" : ""}`} onClick={() => { setModel("auto"); setMenu(false); }}>
                     <div>Авто</div><div className="s">NeoAI сам выбирает модель под задачу</div>
                   </div>
@@ -307,9 +316,10 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
                     </div>
                   ))}
                   {llms.length === 0 && <div className="model-opt s">Модели не установлены — откройте «Библиотеку нейросетей»</div>}
-                  <div className="model-opt s" style={{ borderTop: "1px solid var(--line)", marginTop: 4 }}
-                    onClick={() => { patchSettings({ default_model: model }); setMenu(false); toast("Модель по умолчанию сохранена", "success"); }}>
-                    Сделать текущий выбор моделью по умолчанию
+                  <div className="menu-foot">
+                    <div className="model-opt" onClick={() => { patchSettings({ default_model: model }); setMenu(false); toast("Модель по умолчанию сохранена", "success"); }}>
+                      Использовать по умолчанию
+                    </div>
                   </div>
                 </div>
               )}
@@ -317,8 +327,8 @@ export function ChatPanel({ chatId, mode = "chat", onCreated, compact }: { chatI
             <button className={`pill ${web ? "on" : ""}`} onClick={() => {
               if (!web && !settings?.internet?.enabled) { toast("Интернет-доступ выключен. Включите его в «Настройки → Интернет».", "warning"); return; }
               setWeb(!web);
-            }} title="Поиск в интернете"><Globe size={14} /> {t("Интернет")}</button>
-            <button className={`pill ${deep ? "on" : ""}`} onClick={() => setDeep(!deep)} title="Углублённый анализ: рассуждения, больше контекста и источников"><Brain size={14} /> {t("Анализ")}</button>
+            }} title="Поиск в интернете"><Globe size={14} /> <span className="lbl">{t("Интернет")}</span></button>
+            <button className={`pill ${deep ? "on" : ""}`} onClick={() => setDeep(!deep)} title="Углублённый анализ: рассуждения, больше контекста и источников"><Brain size={14} /> <span className="lbl">{t("Анализ")}</span></button>
             <div className="grow" />
             <button className={`icon-btn ${voiceMode ? "on" : ""}`} title="Голосовой режим общения" onClick={toggleVoiceMode}><Headphones size={18} /></button>
             <button className={`icon-btn ${recording ? "on recording" : ""}`} title={`Голосовой ввод (${settings?.voice?.hotkey_record || "Ctrl+Shift+Space"})`} onClick={toggleRecord}><Mic size={18} /></button>

@@ -73,7 +73,7 @@ export function MonitorView() {
           </div>
         </div>
       ))}
-      {hw.gpus.length === 0 && <div className="card" style={{ marginBottom: 20 }}>Видеокарты NVIDIA не обнаружены. Вычисления будут выполняться на процессоре.</div>}
+      {hw.gpus.length === 0 && <div className="notice" style={{ marginBottom: 18 }}>Видеокарты NVIDIA не обнаружены — вычисления выполняются на процессоре.</div>}
 
       <div className="grid3" style={{ marginBottom: 22 }}>
         <div className="metric"><div className="k"><span>Процессор</span><span>{hw.cpu_mhz ? `${hw.cpu_mhz} МГц` : ""}</span></div><div className="v">{hw.cpu_percent}<small> %</small></div><Spark data={h.cpu || []} max={100} /></div>

@@ -52,19 +52,22 @@ export function LibraryView() {
           <button className={`chip ${!cat ? "active" : ""}`} onClick={() => setCat("")}>Все</button>
           {Object.entries(catalog.categories).map(([k, v]: any) => <button key={k} className={`chip ${cat === k ? "active" : ""}`} onClick={() => setCat(k)}>{v}</button>)}
         </div>
-        <div className="grid2">
+        <div className="model-grid">
           {items.map((i: any) => (
-            <div key={i.id} className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div className="row"><b className="grow" style={{ cursor: "pointer" }} onClick={() => setDetail(i)}>{i.name}</b><span className={`badge ${i.compat.level}`}>{i.compat.label}</span></div>
-              <div className="muted" style={{ fontSize: ".9em", flex: 1 }}>{i.description}</div>
-              <div className="chips">
-                <span className="badge">{KIND_LABEL[i.kind]}</span><span className="badge">{i.params}</span><span className="badge">{i.format} · {i.quant}</span>
-                <span className="badge">≈{fmtMB(i.approx_size_mb)}</span>
+            <div key={i.id} className="card model-card">
+              <div className="mc-title" onClick={() => setDetail(i)} title={i.name}>{i.name}</div>
+              <span className={`compat ${i.compat.level}`}><span className="dot" />{i.compat.label}</span>
+              <div className="mc-desc">{i.description}</div>
+              <div className="mc-meta">
+                <span className="badge">{KIND_LABEL[i.kind]}</span><span className="badge">{i.params}</span>
+                <span className="badge">{i.quant}</span><span className="badge">≈{fmtMB(i.approx_size_mb)}</span>
               </div>
               {i.job && i.job.state !== "done" ? (
-                <div><Progress value={i.job.progress} /><div className="hint">{stateLabel(i.job)}</div></div>
+                <div className="mc-actions" style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}>
+                  <Progress value={i.job.progress} /><div className="hint">{stateLabel(i.job)}</div>
+                </div>
               ) : (
-                <div className="row">
+                <div className="mc-actions">
                   {i.installed ? <span className="badge ok">Установлена</span> : <button className="btn primary sm" onClick={() => download(i)}><Download size={14} /> Скачать</button>}
                   <button className="btn ghost sm" onClick={() => setDetail(i)}>Подробнее</button>
                 </div>
