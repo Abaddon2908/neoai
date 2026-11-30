@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { Download, FolderOpen, KeyRound, Maximize, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
-import { api, fmtMB, isTauri, pickFolder } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { Download, ExternalLink, FolderOpen, KeyRound, Maximize, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
+import { api, fmtMB, isTauri, pickFiles, pickFolder } from "../api";
 import { Modal, Progress, SettingRow, Toggle } from "../components/ui";
 import { toast, useStore } from "../store";
 import { listAudioDevices, speak } from "../voice";
@@ -175,42 +175,108 @@ function Devices() {
   );
 }
 
+const RELEASES = { llama: "https://github.com/ggml-org/llama.cpp/releases", comfy: "https://github.com/comfyanonymous/ComfyUI/releases" };
+
+/** Прогресс загрузки движка: проценты, скорость, оставшееся время. */
+function useRuntimeProgress(prefix: string) {
+  const [p, setP] = useState<{ label: string; done: number; total: number; speed: number } | null>(null);
+  const last = useRef<{ t: number; done: number; speed: number } | null>(null);
+  useEffect(() => {
+    const h = (e: any) => {
+      const d = e.detail;
+      if (!d.label?.startsWith(prefix)) return;
+      const now = performance.now();
+      let speed = last.current?.speed || 0;
+      if (last.current && now - last.current.t > 800 && d.done >= last.current.done) {
+        const inst = ((d.done - last.current.done) / (now - last.current.t)) * 1000;
+        speed = speed ? speed * 0.6 + inst * 0.4 : inst;
+        last.current = { t: now, done: d.done, speed };
+      } else if (!last.current) last.current = { t: now, done: d.done, speed: 0 };
+      setP({ label: d.label.slice(prefix.length).trim(), done: d.done, total: d.total, speed });
+    };
+    window.addEventListener("neoai-runtime-progress", h);
+    return () => window.removeEventListener("neoai-runtime-progress", h);
+  }, [prefix]);
+  return p;
+}
+
+function RuntimeStatus({ busy, prog }: { busy?: string; prog: any }) {
+  if (!busy) return null;
+  const downloading = prog && prog.total > 0 && prog.done < prog.total && busy.startsWith("Загрузка");
+  const eta = downloading && prog.speed > 0 ? (prog.total - prog.done) / prog.speed : null;
+  return (
+    <div style={{ width: "100%", padding: "12px 0 14px", borderBottom: "1px solid var(--line)" }}>
+      <div className="row hint" style={{ marginBottom: 6 }}>
+        <span className="spinner" />
+        <span className="grow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{busy}</span>
+        {downloading && <span className="mono">{Math.floor((prog.done / prog.total) * 100)}% · {fmtMB(prog.done / 1048576)} из {fmtMB(prog.total / 1048576)}{prog.speed > 0 ? ` · ${fmtMB(prog.speed / 1048576)}/с` : ""}{eta ? ` · ≈${eta > 90 ? Math.ceil(eta / 60) + " мин" : Math.ceil(eta) + " с"}` : ""}</span>}
+      </div>
+      {downloading && <Progress value={prog.done / prog.total} />}
+    </div>
+  );
+}
+
 function Engines() {
   const { s, set } = useS();
   const [st, setSt] = useState<any>(null);
   const [check, setCheck] = useState<any>(null);
   const [selftest, setSelftest] = useState<any[] | null>(null);
   const [testing, setTesting] = useState(false);
+  const llamaProg = useRuntimeProgress("llama.cpp:");
+  const comfyProg = useRuntimeProgress("ComfyUI:");
   const load = () => api("/api/runtimes").then(setSt);
-  useEffect(() => { load(); const h = setInterval(load, 2000); return () => clearInterval(h); }, []);
+  useEffect(() => { load(); const h = setInterval(load, 1500); return () => clearInterval(h); }, []);
   if (!st) return <span className="spinner" />;
-  const install = (c: string) => api(`/api/runtimes/${c}/install`, { method: "POST" }).then(() => toast("Установка начата — прогресс в уведомлениях")).catch((e) => toast(e.message, "error"));
+  const install = (c: string) => api(`/api/runtimes/${c}/install`, { method: "POST" }).then(load).catch((e) => toast(e.message, "error"));
+  const cancel = (c: string) => api(`/api/runtimes/${c}/cancel`, { method: "POST" }).then(() => { toast("Загрузка отменена"); load(); });
+  const fromFile = async (c: string) => {
+    const paths = c === "llama"
+      ? await pickFiles("Архивы llama.cpp: llama-…-bin-win-….zip и cudart-llama-bin-win-….zip", ["zip"])
+      : await pickFiles("Архив ComfyUI_windows_portable_….7z", ["7z"]);
+    if (!paths.length) return;
+    try { await api(`/api/runtimes/${c}/install-local`, { body: { paths } }); toast("Установка из файла начата"); load(); }
+    catch (e: any) { toast(e.message, "error"); }
+  };
+  const Actions = ({ c }: { c: "llama" | "comfy" }) => {
+    const comp = st[c];
+    return (
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        {st.busy[c] ? <button className="btn sm" onClick={() => cancel(c)}>Отменить</button> : <>
+          <button className="btn sm primary" onClick={() => install(c)}>{comp.installed ? (c === "llama" ? "Обновить" : "Переустановить") : "Установить"}</button>
+          <button className="btn sm" onClick={() => fromFile(c)} title="Установить из архива, скачанного в браузере">Из файла…</button>
+          {comp.previous && <button className="btn sm" onClick={() => api(`/api/runtimes/${c}/rollback`, { method: "POST" }).then(load).catch((e) => toast(e.message, "error"))}><RotateCcw size={13} /> Откат</button>}
+        </>}
+      </div>
+    );
+  };
   return (
     <>
       <div className="card" style={{ marginBottom: 14 }}>
         <h3>llama.cpp — языковые модели</h3>
-        <SettingRow title={st.llama.installed ? `Установлен: ${st.llama.active || "внешний"}` : "Не установлен"} desc={st.llama.reason || st.llama.path}>
-          <div className="row">
-            {st.busy.llama ? <span className="row"><span className="spinner" /> {st.busy.llama}</span> : <button className="btn sm primary" onClick={() => install("llama")}>{st.llama.installed ? "Обновить" : "Установить"}</button>}
-            {st.llama.previous && <button className="btn sm" onClick={() => api("/api/runtimes/llama/rollback", { method: "POST" }).then(load).catch((e) => toast(e.message, "error"))}><RotateCcw size={13} /> Откат на {st.llama.previous}</button>}
-          </div>
+        <SettingRow title={st.llama.installed ? `Установлен: ${st.llama.active || "внешний"}` : "Не установлен"} desc={st.llama.reason || (st.llama.installed ? st.llama.path : "Движок для работы языковых моделей")}>
+          <Actions c="llama" />
         </SettingRow>
+        <RuntimeStatus busy={st.busy.llama} prog={llamaProg} />
         <SettingRow title="Сборка" desc="«Авто» выбирает CUDA под архитектуру GPU и драйвер (Blackwell — CUDA 12.8+), иначе Vulkan или CPU">
           <select className="select" value={s.runtime?.llama_variant || "auto"} onChange={(e) => set({ runtime: { llama_variant: e.target.value } })}>
             <option value="auto">Авто</option><option value="vulkan">Vulkan</option><option value="cpu">CPU</option></select>
         </SettingRow>
-        <button className="btn sm" onClick={async () => { try { setCheck(await api("/api/runtimes/llama/check")); } catch (e: any) { toast(e.message, "error"); } }}><RefreshCw size={13} /> Проверить новую версию</button>
-        {check && <div className="hint" style={{ marginTop: 8 }}>Последняя: {check.latest} ({check.variant}). {check.update_available ? "Доступно обновление." : "Установлена актуальная."} {check.reason}</div>}
+        <div className="row">
+          <button className="btn sm" onClick={async () => { try { setCheck(await api("/api/runtimes/llama/check")); } catch (e: any) { toast(e.message, "error"); } }}><RefreshCw size={13} /> Проверить новую версию</button>
+          <a className="btn sm ghost" href={RELEASES.llama}><ExternalLink size={13} /> Скачать вручную</a>
+        </div>
+        {check && <div className="hint" style={{ marginTop: 8 }}>Последняя: {check.latest} ({check.variant}). {check.update_available ? "Доступно обновление." : "Установлена актуальная."} {check.reason}{check.main ? ` Файлы: ${[check.main, ...(check.extra || [])].join(", ")}` : ""}</div>}
       </div>
       <div className="card" style={{ marginBottom: 14 }}>
         <h3>ComfyUI — генерация изображений</h3>
-        <SettingRow title={st.comfy.installed ? `Установлен: ${st.comfy.active || "внешний"}` : "Не установлен"} desc="Портативная сборка с PyTorch (CUDA 12.8+, поддерживает RTX 20–50). Размер ≈2 ГБ.">
-          <div className="row">
-            {st.busy.comfy ? <span className="row"><span className="spinner" /> {st.busy.comfy}</span> : <button className="btn sm primary" onClick={() => install("comfy")}>{st.comfy.installed ? "Переустановить" : "Установить"}</button>}
-            {st.comfy.previous && <button className="btn sm" onClick={() => api("/api/runtimes/comfy/rollback", { method: "POST" }).then(load)}><RotateCcw size={13} /> Откат</button>}
-          </div>
+        <SettingRow title={st.comfy.installed ? `Установлен: ${st.comfy.active || "внешний"}` : "Не установлен"} desc="Портативная сборка с PyTorch (CUDA 12.8+, поддерживает RTX 20–50). Архив ≈2 ГБ, после распаковки ≈6 ГБ.">
+          <Actions c="comfy" />
         </SettingRow>
-        <p className="hint">Критические компоненты не обновляются автоматически. Предыдущая рабочая версия сохраняется для отката.</p>
+        <RuntimeStatus busy={st.busy.comfy} prog={comfyProg} />
+        <div className="row">
+          <a className="btn sm ghost" href={RELEASES.comfy}><ExternalLink size={13} /> Скачать вручную</a>
+        </div>
+        <p className="hint">Скачать вручную: для llama.cpp нужны два архива одной версии CUDA (llama-…-bin-win-cuda-….zip и cudart-llama-bin-win-cuda-….zip), для ComfyUI — ComfyUI_windows_portable_nvidia.7z. Затем нажмите «Из файла…». Критические компоненты не обновляются автоматически, предыдущая версия сохраняется для отката.</p>
       </div>
       <div className="card">
         <h3>Проверка работоспособности</h3>

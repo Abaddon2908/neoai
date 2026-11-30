@@ -451,6 +451,8 @@ def create_app(ctx: Context, static_dir: Path | None = None) -> FastAPI:
     async def llama_check():
         return await ctx.runtimes.check_llama_update(_gpu(), hardware.cuda_driver_version)
 
+    runtime_tasks: dict[str, asyncio.Task] = {}
+
     @app.post("/api/runtimes/{component}/install")
     async def install_runtime(component: str):
         async def job():
@@ -468,7 +470,51 @@ def create_app(ctx: Context, static_dir: Path | None = None) -> FastAPI:
 
         if component not in ("llama", "comfy"):
             raise HTTPException(404)
-        asyncio.create_task(job())
+        runtime_tasks[component] = asyncio.create_task(job())
+        return {"started": True}
+
+    @app.post("/api/runtimes/{component}/cancel")
+    async def cancel_runtime(component: str):
+        return {"cancelled": await _cancel_runtime(component)}
+
+    async def _cancel_runtime(component: str) -> bool:
+        t = runtime_tasks.pop(component, None)
+        if t and not t.done():
+            t.cancel()
+            try:
+                await t
+            except BaseException:  # noqa: BLE001
+                pass
+            ctx.runtimes.busy.pop(component, None)
+            bus.publish("runtimes_changed")
+            return True
+        return False
+
+    @app.post("/api/runtimes/{component}/install-local")
+    async def install_runtime_local(component: str, body: dict = Body(...)):
+        """Установка движка из архивов, скачанных пользователем в браузере."""
+        paths = body.get("paths") or []
+        if not paths:
+            raise HTTPException(400, "Выберите файлы архивов")
+        await _cancel_runtime(component)  # прерываем загрузку из интернета, если она идёт
+        if component == "llama":
+            await ctx.llm.unload()
+            fn = ctx.runtimes.install_llama_local(paths)
+        elif component == "comfy":
+            await ctx.images.comfy.stop()
+            fn = ctx.runtimes.install_comfy_local(paths[0])
+        else:
+            raise HTTPException(404)
+
+        async def job():
+            try:
+                await fn
+                bus.publish("runtimes_changed")
+            except Exception as e:  # noqa: BLE001
+                bus.notify(f"Ошибка установки из файла: {e}", "error")
+                bus.publish("runtimes_changed", error=str(e))
+
+        runtime_tasks[component] = asyncio.create_task(job())
         return {"started": True}
 
     @app.post("/api/runtimes/{component}/rollback")

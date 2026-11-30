@@ -519,3 +519,4 @@ table.t tr:last-child td { border-bottom: 0; }
 .btn.primary { box-shadow: 0 2px 10px rgba(var(--accent-rgb), .18); }
 .btn.primary:hover { box-shadow: 0 4px 14px rgba(var(--accent-rgb), .24); }
 .code-toolbar .path:empty, .code-toolbar .path.none { font-family: inherit; }
+.card > .row > .btn.ghost:first-child { margin-left: -11px; }

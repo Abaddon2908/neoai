@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download, Maximize, PanelLeftOpen } from "lucide-react";
-import { api, initBackend, subscribeEvents } from "./api";
+import { api, initBackend, openExternal, subscribeEvents } from "./api";
 import { ChatPanel } from "./components/ChatPanel";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/ui";
@@ -42,9 +42,17 @@ export function App() {
         setFatal(e.message || String(e));
       }
     })();
+    const onLink = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement)?.closest?.("a") as HTMLAnchorElement | null;
+      if (a && /^https?:/i.test(a.href) && !a.href.startsWith(location.origin)) {
+        e.preventDefault();
+        openExternal(a.href).catch(() => {});
+      }
+    };
+    document.addEventListener("click", onLink);
     const onKey = (e: KeyboardEvent) => { if (e.key === "F11") { e.preventDefault(); toggleFullscreen(); } };
     window.addEventListener("keydown", onKey);
-    return () => { unsub(); window.removeEventListener("keydown", onKey); };
+    return () => { unsub(); window.removeEventListener("keydown", onKey); document.removeEventListener("click", onLink); };
   }, []);
 
   // применение темы, акцента и размера текста

@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -311,6 +312,78 @@ class RuntimeManager:
             return st["llama"]
         finally:
             self.busy.pop("llama", None)
+
+    async def install_llama_local(self, paths: list[str]) -> dict:
+        """Установка llama.cpp из архивов, скачанных пользователем вручную (основной + cudart)."""
+        if "llama" in self.busy:
+            raise RuntimeError("Установка llama.cpp уже выполняется")
+        files = [Path(p) for p in paths]
+        for f in files:
+            if not f.is_file() or f.suffix.lower() != ".zip":
+                raise RuntimeError(f"Нужны ZIP-архивы llama.cpp, получено: {f.name}")
+        main = next((f for f in files if re.match(r"llama-.*-bin-", f.name)), None)
+        if not main:
+            raise RuntimeError("Не найден основной архив вида llama-bXXXX-bin-win-….zip")
+        m = re.match(r"llama-(b\d+)-bin-(?:win|ubuntu)-(.+?)-x64\.zip$", main.name)
+        version = f"{m.group(1)}-{m.group(2)}" if m else f"local-{int(time.time())}"
+        variant = m.group(2) if m else "local"
+        self.busy["llama"] = "Распаковка"
+        try:
+            target = self.settings.runtimes_dir / "llama.cpp" / version
+            tmp = target.with_name(version + ".tmp")
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            for f in files:
+                await asyncio.to_thread(_safe_extract_zip, f, tmp)
+            exe = _find_exe(tmp, "llama-server")
+            if not exe:
+                raise RuntimeError("В архиве не найден llama-server")
+            self.busy["llama"] = "Проверка работоспособности"
+            res = await asyncio.to_thread(subprocess.run, [str(exe), "--version"], capture_output=True, text=True,
+                                          timeout=60, **no_window())
+            if res.returncode != 0:
+                raise RuntimeError("llama-server не запускается. Для сборок CUDA нужен и второй архив cudart-llama-bin-…zip "
+                                   f"той же версии CUDA. {res.stderr[-300:]}")
+            shutil.rmtree(target, ignore_errors=True)
+            tmp.rename(target)
+            st = self.state
+            prev = st.get("llama", {}).get("active")
+            st["llama"] = {"active": version, "previous": prev if prev != version else st.get("llama", {}).get("previous"),
+                           "variant": variant, "reason": "установлено из файла", "version_output": (res.stdout + res.stderr)[-300:]}
+            self._save_state(st)
+            bus.notify(f"llama.cpp {version} установлен из файла", "success")
+            return st["llama"]
+        finally:
+            self.busy.pop("llama", None)
+
+    async def install_comfy_local(self, path: str) -> dict:
+        """Установка ComfyUI из портативного архива .7z, скачанного вручную."""
+        if "comfy" in self.busy:
+            raise RuntimeError("Установка ComfyUI уже выполняется")
+        arc = Path(path)
+        if not arc.is_file() or arc.suffix.lower() != ".7z" or "comfyui" not in arc.name.lower():
+            raise RuntimeError("Нужен архив ComfyUI_windows_portable_….7z")
+        version = f"local-{time.strftime('%Y%m%d-%H%M%S')}"
+        self.busy["comfy"] = "Распаковка (несколько минут)"
+        try:
+            target = self.settings.runtimes_dir / "comfyui" / version
+            tmp = target.with_name(version + ".tmp")
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            await asyncio.to_thread(self._extract_7z, arc, tmp)
+            if not any((d / "main.py").exists() for d in (tmp / "ComfyUI_windows_portable" / "ComfyUI", tmp / "ComfyUI")):
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise RuntimeError("В архиве не найден ComfyUI (main.py)")
+            shutil.rmtree(target, ignore_errors=True)
+            tmp.rename(target)
+            st = self.state
+            prev = st.get("comfy", {}).get("active")
+            st["comfy"] = {"active": version, "previous": prev, "asset": arc.name}
+            self._save_state(st)
+            bus.notify("ComfyUI установлен из файла", "success")
+            return st["comfy"]
+        finally:
+            self.busy.pop("comfy", None)
 
     def rollback(self, component: str) -> dict:
         st = self.state

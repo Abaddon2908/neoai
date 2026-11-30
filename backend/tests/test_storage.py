@@ -56,3 +56,30 @@ def test_storage_api(client, tmp_path):
     r = client.get("/api/storage").json()
     assert {f["kind"] for f in r["folders"]} == {"models", "runtimes", "images"}
     assert client.post("/api/storage/move", json={"kind": "images", "target": str(tmp_path / "img")}).json()["started"]
+
+
+def test_install_llama_from_local_archives(ctx, tmp_path, monkeypatch):
+    """Архивы, скачанные вручную в браузере: распаковка, проверка запуска, подключение."""
+    import stat
+    import zipfile
+
+    monkeypatch.delenv("NEOAI_LLAMA_SERVER", raising=False)
+    exe = "llama-server.exe" if os.name == "nt" else "llama-server"
+    main = tmp_path / "llama-b12868-bin-win-cuda-13.5-x64.zip"
+    with zipfile.ZipFile(main, "w") as z:
+        info = zipfile.ZipInfo(exe)
+        info.external_attr = (stat.S_IFREG | 0o755) << 16
+        z.writestr(info, "#!/bin/sh\necho 'version: 12868'\n")
+    cudart = tmp_path / "cudart-llama-bin-win-cuda-13.5-x64.zip"
+    with zipfile.ZipFile(cudart, "w") as z:
+        z.writestr("cudart64_13.dll", b"dll")
+    if os.name == "nt":
+        pytest.skip("скрипт-заглушка запускается только в Unix")
+    res = asyncio.run(ctx.runtimes.install_llama_local([str(main), str(cudart)]))
+    assert res["active"] == "b12868-cuda-13.5" and res["reason"] == "установлено из файла"
+    d = ctx.settings.runtimes_dir / "llama.cpp" / "b12868-cuda-13.5"
+    assert (d / "cudart64_13.dll").exists()
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_k: None)
+    assert ctx.runtimes.llama_server_path() == d / exe
+    with pytest.raises(RuntimeError, match="ZIP"):
+        asyncio.run(ctx.runtimes.install_llama_local([str(tmp_path / "x.7z")]))

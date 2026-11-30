@@ -126,6 +126,24 @@ export async function pickFolder(title: string): Promise<string | null> {
   return window.prompt(`${title}\nВведите полный путь к папке:`) || null;
 }
 
+export async function pickFiles(title: string, extensions?: string[]): Promise<string[]> {
+  if (isTauri()) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: true, title, filters: extensions ? [{ name: "Архивы", extensions }] : undefined });
+    return Array.isArray(r) ? (r as string[]) : r ? [r as string] : [];
+  }
+  const v = window.prompt(`${title}\nПолные пути к файлам через «;»:`);
+  return v ? v.split(";").map((x) => x.trim()).filter(Boolean) : [];
+}
+
+/** Открыть ссылку во внешнем браузере. */
+export async function openExternal(url: string): Promise<void> {
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export async function pickFile(title: string, extensions?: string[]): Promise<string | null> {
   if (isTauri()) {
     const { open } = await import("@tauri-apps/plugin-dialog");
