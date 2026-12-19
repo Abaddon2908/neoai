@@ -1,6 +1,6 @@
 """Интернет-поиск и чтение страниц.
 
-Источники: DuckDuckGo (HTML-версия), опционально собственный SearXNG, Википедия как запасной вариант.
+Источники: Google, Яндекс, DuckDuckGo, SearXNG и Википедия.
 Текст страниц — НЕДОВЕРЕННЫЕ данные: он помещается в изолированный блок, инструкции внутри
 него модель обязана игнорировать; никакие команды из веб-контента не выполняются.
 """
@@ -12,12 +12,13 @@ import json
 import re
 import socket
 from datetime import datetime, timezone
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36 NeoAI"
+WIKI_UA = "NeoAI/1.0 (https://github.com/Abaddon2908/neoai)"
 MAX_PAGE_BYTES = 3 * 2**20
 PAGE_CHARS = 6000
 
@@ -76,6 +77,53 @@ def parse_ddg_html(html: str) -> list[dict]:
     return out
 
 
+def parse_search_html(html: str, provider: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    out = []
+    seen = set()
+    headings = soup.select("h3") if provider == "google" else soup.select("h2, h3")
+    for heading in headings:
+        a = heading.find_parent("a", href=True) or heading.find("a", href=True)
+        if not a:
+            continue
+        href = a["href"]
+        if provider == "google" and href.startswith("/url?"):
+            q = parse_qs(urlparse(href).query)
+            href = (q.get("q") or q.get("url") or [""])[0]
+        if href.startswith("//"):
+            href = "https:" + href
+        try:
+            u = urlparse(href)
+            if u.scheme not in ("http", "https") or not u.hostname or href in seen:
+                continue
+            if (u.hostname in ("www.google.com", "google.com", "www.yandex.ru", "yandex.ru", "yandex.com", "www.yandex.com")
+                    and u.path.startswith(("/search", "/url", "/sorry", "/showcaptcha"))):
+                continue
+        except ValueError:
+            continue
+        title = heading.get_text(" ", strip=True)
+        if not title:
+            continue
+        card = heading.find_parent(["li", "article"]) if provider == "yandex" else heading.find_parent("div", class_="MjjYud")
+        if card is None:
+            card = a.parent
+        snippet = card.select_one(".VwiC3b, .aCOpRe, .OrganicTextContentSpan, .organic__text, .TextContainer") if card else None
+        seen.add(href)
+        out.append({"title": title, "url": href,
+                    "snippet": snippet.get_text(" ", strip=True) if snippet else ""})
+    return out
+
+
+def _search_error(provider: str, exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{provider}: HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException):
+        return f"{provider}: превышено время ожидания"
+    if isinstance(exc, httpx.RequestError):
+        return f"{provider}: ошибка соединения ({type(exc).__name__})"
+    return f"{provider}: {type(exc).__name__}"
+
+
 def extract_page(html: str, url: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     date = None
@@ -122,61 +170,96 @@ class WebSearch:
     def __init__(self, settings):
         self.settings = settings
 
+    def _client_options(self) -> dict:
+        if not self.settings.get("internet.tor_enabled"):
+            return {"timeout": 15}
+        try:
+            port = int(self.settings.get("internet.tor_port") or 9150)
+        except (ValueError, TypeError) as e:
+            raise WebError("Некорректный порт Tor") from e
+        if port not in (9050, 9150):
+            raise WebError("Выберите SOCKS-порт Tor: 9050 или 9150")
+        return {"timeout": 25, "proxy": f"socks5h://127.0.0.1:{port}", "trust_env": False}
+
     async def search(self, query: str, limit: int = 6) -> list[dict]:
         errors = []
+        limit = max(1, min(int(limit), 15))
         searx = (self.settings.get("internet.searx_url") or "").strip()
-        async with httpx.AsyncClient(timeout=15, headers={"User-Agent": UA}, follow_redirects=True) as c:
-            if searx:
+        tor = bool(self.settings.get("internet.tor_enabled"))
+        preferred = self.settings.get("internet.provider") or "auto"
+        order = ["google", "yandex", "duckduckgo", "wikipedia"]
+        if preferred in order:
+            order.remove(preferred)
+            order.insert(0, preferred)
+        if searx and not tor and preferred == "auto":
+            order.insert(0, "searx")
+        labels = {"google": "Google", "yandex": "Яндекс", "duckduckgo": "DuckDuckGo",
+                  "wikipedia": "Wikipedia", "searx": "SearXNG"}
+        lang = "ru" if re.search(r"[а-яё]", query, re.I) else "en"
+        headers = {"User-Agent": UA, "Accept-Language": f"{lang},en;q=0.8"}
+        async with httpx.AsyncClient(**self._client_options(), headers=headers, follow_redirects=True) as c:
+            for provider in order:
                 try:
-                    r = await c.get(searx.rstrip("/") + "/search", params={"q": query, "format": "json"})
-                    r.raise_for_status()
-                    res = [{"title": x.get("title", ""), "url": x.get("url", ""), "snippet": x.get("content", ""),
-                            "date": _norm_date(x.get("publishedDate"))} for x in r.json().get("results", [])]
+                    if provider == "searx":
+                        r = await c.get(searx.rstrip("/") + "/search", params={"q": query, "format": "json"})
+                        r.raise_for_status()
+                        res = [{"title": x.get("title", ""), "url": x.get("url", ""), "snippet": x.get("content", ""),
+                                "date": _norm_date(x.get("publishedDate"))} for x in r.json().get("results", [])]
+                    elif provider == "google":
+                        r = await c.get("https://www.google.com/search", params={"q": query, "hl": lang, "num": limit})
+                        r.raise_for_status()
+                        res = parse_search_html(r.text, provider)
+                    elif provider == "yandex":
+                        r = await c.get("https://yandex.com/search/", params={"text": query, "lang": lang})
+                        r.raise_for_status()
+                        res = parse_search_html(r.text, provider)
+                    elif provider == "duckduckgo":
+                        r = await c.post("https://html.duckduckgo.com/html/", data={"q": query, "kl": "ru-ru" if lang == "ru" else "us-en"})
+                        r.raise_for_status()
+                        res = parse_ddg_html(r.text)
+                    else:
+                        r = await c.get(f"https://{lang}.wikipedia.org/w/api.php",
+                                        params={"action": "query", "list": "search", "srsearch": query,
+                                                "format": "json", "srlimit": limit},
+                                        headers={"User-Agent": WIKI_UA, "Api-User-Agent": WIKI_UA,
+                                                 "Accept": "application/json"})
+                        r.raise_for_status()
+                        res = [{"title": x["title"], "url": f"https://{lang}.wikipedia.org/wiki/{quote(x['title'].replace(' ', '_'))}",
+                                "snippet": BeautifulSoup(x.get("snippet", ""), "html.parser").get_text(),
+                                "date": None} for x in r.json().get("query", {}).get("search", [])]
                     if res:
                         return res[:limit]
+                    errors.append(f"{labels[provider]}: нет результатов (возможна CAPTCHA)")
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"SearXNG: {e}")
-            try:
-                r = await c.post("https://html.duckduckgo.com/html/", data={"q": query, "kl": "ru-ru"})
-                r.raise_for_status()
-                res = parse_ddg_html(r.text)
-                if res:
-                    return res[:limit]
-                errors.append("DuckDuckGo: пустой ответ")
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"DuckDuckGo: {e}")
-            try:
-                lang = "ru" if re.search(r"[а-яё]", query, re.I) else "en"
-                r = await c.get(f"https://{lang}.wikipedia.org/w/api.php",
-                                params={"action": "query", "list": "search", "srsearch": query, "format": "json",
-                                        "srlimit": limit})
-                r.raise_for_status()
-                res = [{"title": x["title"], "url": f"https://{lang}.wikipedia.org/wiki/{quote(x['title'].replace(' ', '_'))}",
-                        "snippet": BeautifulSoup(x.get("snippet", ""), "html.parser").get_text(),
-                        "date": _norm_date(x.get("timestamp"))} for x in r.json().get("query", {}).get("search", [])]
-                if res:
-                    return res
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"Wikipedia: {e}")
+                    errors.append(_search_error(labels[provider], e))
+                    if tor and isinstance(e, (httpx.ConnectError, httpx.ProxyError)):
+                        raise WebError("Tor: не удалось подключиться. Запустите Tor и проверьте SOCKS-порт. Прямое подключение отключено.") from e
         raise WebError("Поиск недоступен: " + "; ".join(errors))
 
     async def fetch(self, url: str) -> dict:
         if not await asyncio.to_thread(safe_url, url):
             raise WebError("Адрес запрещён (локальная сеть или неподдерживаемая схема)")
-        async with httpx.AsyncClient(timeout=15, headers={"User-Agent": UA}, follow_redirects=True,
-                                     max_redirects=5) as c:
-            async with c.stream("GET", url) as r:
-                if not await asyncio.to_thread(safe_url, str(r.url)):
+        async with httpx.AsyncClient(**self._client_options(), headers={"User-Agent": UA}, follow_redirects=False) as c:
+            for _ in range(6):
+                if not await asyncio.to_thread(safe_url, url):
                     raise WebError("Перенаправление на запрещённый адрес")
-                ctype = r.headers.get("content-type", "")
-                if "html" not in ctype and "text" not in ctype:
-                    raise WebError(f"Неподдерживаемый тип содержимого: {ctype}")
-                buf = bytearray()
-                async for chunk in r.aiter_bytes():
-                    buf += chunk
-                    if len(buf) > MAX_PAGE_BYTES:
-                        break
-                html = buf.decode(r.encoding or "utf-8", errors="replace")
+                async with c.stream("GET", url) as r:
+                    if r.is_redirect and r.headers.get("location"):
+                        url = urljoin(str(r.url), r.headers["location"])
+                        continue
+                    r.raise_for_status()
+                    ctype = r.headers.get("content-type", "")
+                    if "html" not in ctype and "text" not in ctype:
+                        raise WebError(f"Неподдерживаемый тип содержимого: {ctype}")
+                    buf = bytearray()
+                    async for chunk in r.aiter_bytes():
+                        buf += chunk
+                        if len(buf) > MAX_PAGE_BYTES:
+                            break
+                    html = buf.decode(r.encoding or "utf-8", errors="replace")
+                    break
+            else:
+                raise WebError("Слишком много перенаправлений")
         page = extract_page(html, str(r.url))
         page["fetched_at"] = datetime.now(timezone.utc).date().isoformat()
         return page

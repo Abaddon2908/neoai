@@ -50,7 +50,8 @@ DEFAULTS: dict[str, Any] = {
     "runtimes_dir": None,  # None = <data>/runtimes (llama.cpp, ComfyUI)
     "memory": {"enabled": True, "auto_suggest": True, "max_in_prompt": 12},
     "history": {"save": True, "retention_days": 0},
-    "internet": {"enabled": False, "searx_url": "", "max_results": 6, "fetch_pages": 3},
+    "internet": {"enabled": False, "searx_url": "", "provider": "auto", "tor_enabled": False, "tor_port": 9150,
+                 "max_results": 6, "fetch_pages": 3},
     "notifications": {"enabled": True, "sound": False},
     "autostart": False,
     "minimize_to_tray": True,

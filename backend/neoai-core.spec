@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 hidden = (
     collect_submodules("neoai")
     + collect_submodules("uvicorn")
-    + ["pynvml", "multipart", "python_multipart", "docx", "openpyxl", "pypdf", "bs4", "yaml", "websockets"]
+    + ["pynvml", "multipart", "python_multipart", "docx", "openpyxl", "pypdf", "bs4", "yaml", "websockets", "socksio"]
 )
 datas, binaries = [], []
 for pkg in ("faster_whisper", "piper", "onnxruntime", "docx", "openpyxl"):

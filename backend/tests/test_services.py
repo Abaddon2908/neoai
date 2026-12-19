@@ -10,13 +10,14 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import httpx
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from neoai.services.files import DocumentStore, chunk_segments, extract_text
 from neoai.services.memory import MemoryStore
-from neoai.services.web import extract_page, format_sources, parse_ddg_html, safe_url
+from neoai.services.web import WebSearch, WebError, extract_page, format_sources, parse_ddg_html, parse_search_html, safe_url
 from neoai.services.workspace import Workspace, WorkspaceError, detect_project
 
 
@@ -185,6 +186,39 @@ def test_web_parsing():
     assert not safe_url("http://127.0.0.1:17860/api/settings")
     assert not safe_url("file:///etc/passwd")
     assert not safe_url("http://192.168.1.1/")
+
+
+def test_google_and_yandex_parsing():
+    google = '<div class="MjjYud"><a href="/url?q=https%3A%2F%2Fexample.org%2Fa"><h3>Google result</h3></a><div class="VwiC3b">Snippet</div></div>'
+    yandex = '<li class="serp-item"><a href="https://example.org/b"><h2>Yandex result</h2></a><div class="OrganicTextContentSpan">Text</div></li>'
+    assert parse_search_html(google, "google") == [{"title": "Google result", "url": "https://example.org/a", "snippet": "Snippet"}]
+    assert parse_search_html(yandex, "yandex") == [{"title": "Yandex result", "url": "https://example.org/b", "snippet": "Text"}]
+    assert parse_search_html('<h3>CAPTCHA</h3>', "google") == []
+
+
+def test_search_provider_fallback(monkeypatch):
+    calls = []
+    def handler(request):
+        calls.append(request.url.host)
+        if request.url.host == "www.google.com":
+            return httpx.Response(403)
+        if request.url.host == "yandex.com":
+            return httpx.Response(200, text='<li><a href="https://example.org/"><h2>Result</h2></a></li>')
+        return httpx.Response(500)
+    client = httpx.AsyncClient
+    monkeypatch.setattr("neoai.services.web.httpx.AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+    web = WebSearch({})
+    assert asyncio.run(web.search("test"))[0]["url"] == "https://example.org/"
+    assert calls == ["www.google.com", "yandex.com"]
+
+
+def test_tor_options():
+    web = WebSearch({"internet.tor_enabled": True, "internet.tor_port": 9150})
+    assert web._client_options()["proxy"] == "socks5h://127.0.0.1:9150"
+    assert web._client_options()["trust_env"] is False
+    assert "proxy" not in WebSearch({})._client_options()
+    with pytest.raises(WebError):
+        WebSearch({"internet.tor_enabled": True, "internet.tor_port": 9999})._client_options()
 
 
 # ------------------------------------------------------- загрузчик (локальный «HF»)

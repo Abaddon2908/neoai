@@ -404,7 +404,17 @@ function Internet() {
     <div className="card">
       <SettingRow title="Разрешить доступ в интернет" desc="Только для поиска, когда в чате включён переключатель «Интернет». Тексты страниц считаются недоверенными и не могут менять инструкции ИИ.">
         <Toggle on={i.enabled} onChange={(v) => set({ internet: { enabled: v } })} /></SettingRow>
-      <SettingRow title="Свой сервер SearXNG (необязательно)" desc="Иначе используется DuckDuckGo, при недоступности — Википедия"><input className="input" style={{ width: 280 }} defaultValue={i.searx_url} placeholder="http://localhost:8080" onBlur={(e) => set({ internet: { searx_url: e.target.value } })} /></SettingRow>
+      <SettingRow title="Поисковая система" desc="При недоступности выбранного источника автоматически используются резервные.">
+        <select className="select" value={i.provider ?? "auto"} onChange={(e) => set({ internet: { provider: e.target.value } })}>
+          <option value="auto">Авто</option><option value="google">Google</option><option value="yandex">Яндекс</option><option value="duckduckgo">DuckDuckGo</option><option value="wikipedia">Wikipedia</option>
+        </select></SettingRow>
+      <SettingRow title="Подключение через Tor" desc="Требуется запущенный Tor Browser или Tor-служба. Запросы идут через SOCKS5 без прямого резервного подключения. Проверка адресов страниц использует локальный DNS; полной анонимности нет.">
+        <Toggle on={!!i.tor_enabled} onChange={(v) => set({ internet: { tor_enabled: v } })} /></SettingRow>
+      {i.tor_enabled && <SettingRow title="SOCKS-порт Tor">
+        <select className="select" value={i.tor_port ?? 9150} onChange={(e) => set({ internet: { tor_port: +e.target.value } })}>
+          <option value={9150}>9150 — Tor Browser</option><option value={9050}>9050 — Tor-служба</option>
+        </select></SettingRow>}
+      <SettingRow title="Свой сервер SearXNG (необязательно)" desc="В режиме Авто используется первым, если Tor выключен."><input className="input" style={{ width: 280 }} defaultValue={i.searx_url} placeholder="http://localhost:8080" onBlur={(e) => set({ internet: { searx_url: e.target.value } })} /></SettingRow>
       <SettingRow title="Результатов поиска"><input className="input" type="number" min={1} max={15} style={{ width: 90 }} value={i.max_results} onChange={(e) => set({ internet: { max_results: +e.target.value } })} /></SettingRow>
       <SettingRow title="Открывать страниц для анализа"><input className="input" type="number" min={0} max={8} style={{ width: 90 }} value={i.fetch_pages} onChange={(e) => set({ internet: { fetch_pages: +e.target.value } })} /></SettingRow>
     </div>
