@@ -107,7 +107,23 @@ def test_image_optimizer_8gb_flux():
     o = optimize_image("flux", hw)
     assert "--lowvram" in o["comfy_args"] and "--cuda-device" in o["comfy_args"]
     o2 = optimize_image("sd15", hw)
-    assert o2["max_batch"] == 4 and "--normalvram" in o2["comfy_args"]
+    assert o2["max_batch"] == 4 and "--normalvram" not in o2["comfy_args"]
+    assert "--cuda-device" in o2["comfy_args"] and "--lowvram" not in o2["comfy_args"]
+
+
+def test_image_optimizer_compatible_vram_flags():
+    for total in (6144, 8192, 16384):
+        hw = HwView.from_snapshot(snapshot(total, total - 512, "12.0"))
+        for family in ("sd15", "sd2", "sdxl", "flux", "sd3"):
+            for profile in ("auto", "eco", "performance", "custom"):
+                args = optimize_image(family, hw, profile)["comfy_args"]
+                assert "--normalvram" not in args
+                assert "--cuda-device" in args
+                assert not ("--lowvram" in args and "--highvram" in args)
+                if profile == "eco":
+                    assert "--lowvram" in args
+                elif total > 9000 and profile == "performance":
+                    assert "--highvram" in args
 
 
 def test_aspect():

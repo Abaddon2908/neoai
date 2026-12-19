@@ -275,7 +275,6 @@ def optimize_image(family: str, hw: HwView, profile: str = "auto", device: str =
             out["vae_tiled"] = True
             out["notes"].append("6 GB VRAM: включён режим lowvram и тайловый VAE")
         else:
-            out["comfy_args"].append("--normalvram")
             out["max_batch"] = 2
         if heavy and profile != "performance":
             out["base_resolution"] = 768
@@ -283,18 +282,17 @@ def optimize_image(family: str, hw: HwView, profile: str = "auto", device: str =
         if heavy:
             out["comfy_args"].append("--lowvram")
             out["notes"].append("8 GB VRAM: FLUX/SD3 работают с частичной выгрузкой в RAM")
-        else:
-            out["comfy_args"].append("--normalvram")
         out["max_batch"] = 4 if family == "sd15" else 2
         if family == "sdxl":
             out["vae_tiled"] = profile == "eco"
     else:
-        out["comfy_args"].append("--highvram" if profile == "performance" else "--normalvram")
+        if profile == "performance":
+            out["comfy_args"].append("--highvram")
         out["max_batch"] = 4
     if profile == "eco":
         out["max_batch"] = 1
         if "--lowvram" not in out["comfy_args"]:
-            out["comfy_args"] = [a for a in out["comfy_args"] if a not in ("--normalvram", "--highvram")] + ["--lowvram"]
+            out["comfy_args"] = [a for a in out["comfy_args"] if a != "--highvram"] + ["--lowvram"]
     out["comfy_args"].append("--preview-method")
     out["comfy_args"].append("auto")
     return out
